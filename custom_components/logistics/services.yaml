@@ -1,0 +1,14 @@
+discover_numbers:
+  name: 从文本发现运单
+  description: 从通知/短信等文本中提取快递单号，自动识别快递公司并创建跟踪条目
+  fields:
+    text:
+      name: 文本内容
+      description: 包含快递单号的通知或短信文本，将自动提取单号
+      required: true
+      example: "您的包裹已发货，运单号YT7526000001234，预计明天送达"
+    remark:
+      name: 备注
+      description: 可选，作为自动创建运单的显示名
+      required: false
+      example: 淘宝订单

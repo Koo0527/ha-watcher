@@ -12,6 +12,12 @@ CONF_API_KEY = "api_key"            # API Key
 CONF_COMPANY = "company"            # 快递公司编码（快递鸟 ShipperCode）
 CONF_TRACKING_NUMBER = "tracking_number"
 CONF_REMARK = "remark"              # 备注，用作实体显示名
+CONF_ONLY_SAVE_AUTH = "only_save_auth"  # 配置流：仅保存授权信息，不添加运单
+CONF_SIGNED_AT = "signed_at"        # 运单签收时间（自动清理用）
+CONF_AUTO_REMOVE_DAYS = "auto_remove_days"  # 签收后 N 天自动删除
+
+SERVICE_DISCOVER = "discover_numbers"  # 从文本发现运单服务名
+DEFAULT_AUTO_REMOVE_DAYS = 7           # 签收后保留天数，超过后自动删除条目
 
 QUERY_URL = "https://api.kdniao.com/Ebusiness/EbusinessOrderHandle.aspx"
 REQUEST_TYPE = "1002"  # 即时查询接口指令

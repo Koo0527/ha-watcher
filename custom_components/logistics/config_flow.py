@@ -14,6 +14,7 @@ from .const import (
     CONF_API_KEY,
     CONF_COMPANY,
     CONF_EBUSINESS_ID,
+    CONF_ONLY_SAVE_AUTH,
     CONF_REMARK,
     CONF_TRACKING_NUMBER,
     DOMAIN,
@@ -29,6 +30,7 @@ def _track_schema() -> vol.Schema:
             ),
             vol.Required(CONF_TRACKING_NUMBER): str,
             vol.Optional(CONF_REMARK, default=""): str,
+            vol.Optional(CONF_ONLY_SAVE_AUTH, default=False): bool,
         }
     )
 
@@ -101,9 +103,25 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_track(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        """第二步：添加运单。"""
+        """第二步：添加运单（或仅保存授权信息）。"""
         errors: dict[str, str] = {}
         if user_input is not None:
+            creds = self._creds
+
+            # 勾选"仅保存授权信息"：创建凭据条目，供自动发现复用
+            if user_input.get(CONF_ONLY_SAVE_AUTH):
+                await self.async_set_unique_id(f"creds_{creds[CONF_EBUSINESS_ID]}")
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title="快递鸟授权信息",
+                    data={
+                        **creds,
+                        CONF_COMPANY: user_input[CONF_COMPANY],
+                        CONF_TRACKING_NUMBER: "",
+                        CONF_REMARK: "",
+                    },
+                )
+
             company = user_input[CONF_COMPANY]
             number = user_input[CONF_TRACKING_NUMBER].strip()
 
@@ -140,4 +158,22 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="track",
             data_schema=_track_schema(),
             errors=errors,
+        )
+
+    async def async_step_discover(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """自动发现建档：由 discover_numbers 服务触发，数据来自 pending_discover。"""
+        pending = (self.hass.data[DOMAIN].get("pending_discover", {}) or {}).pop(
+            self.flow_id, None
+        ) or {}
+
+        company = pending.get(CONF_COMPANY)
+        number = pending.get(CONF_TRACKING_NUMBER)
+        creds = pending.get("creds", {})
+        remark = pending.get(CONF_REMARK, "")
+
+        await self.async_set_unique_id(f"{company}_{number}")
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title=remark or f"{EXPRESS_COMPANIES.get(company, company)} {number}",
+            data={**creds, CONF_COMPANY: company, CONF_TRACKING_NUMBER: number, CONF_REMARK: remark},
         )

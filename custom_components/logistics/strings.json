@@ -25,5 +25,21 @@
     "abort": {
       "already_configured": "This tracking number is already configured"
     }
+  },
+  "services": {
+    "discover_numbers": {
+      "name": "Discover numbers from text",
+      "description": "Extract tracking numbers from notification/SMS text and create tracking entries automatically",
+      "fields": {
+        "text": {
+          "name": "Text",
+          "description": "Notification or SMS text containing tracking numbers"
+        },
+        "remark": {
+          "name": "Remark",
+          "description": "Optional display name for the discovered parcel"
+        }
+      }
+    }
   }
 }

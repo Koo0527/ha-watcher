@@ -44,6 +44,34 @@ class KuaidiNiaoClient:
         digest = hashlib.md5((request_data + self._api_key).encode("utf-8")).hexdigest()
         return quote(base64.b64encode(digest.encode("utf-8")).decode("utf-8"))
 
+    async def async_recognize(self, number: str) -> str | None:
+        """快递鸟单号识别（指令2002）：返回可能性最高的快递公司编码。
+
+        无法识别时返回 None。
+        """
+        request_data = json.dumps({"LogisticCode": number}, ensure_ascii=False)
+        payload = {
+            "RequestData": request_data,
+            "EBusinessID": self._ebusiness_id,
+            "RequestType": "2002",
+            "DataSign": self._sign(request_data),
+            "DataType": "2",
+        }
+        headers = {"Content-Type": "application/x-www-form-urlencoded;charset=utf-8"}
+        try:
+            async with self._session.post(
+                QUERY_URL, data=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=15)
+            ) as resp:
+                result = await resp.json(content_type=None)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            raise KuaidiNiaoQueryError(f"识别请求失败: {err}") from err
+
+        if isinstance(result, dict) and result.get("Success"):
+            shippers = result.get("Shippers") or []
+            if shippers:
+                return shippers[0].get("ShipperCode")
+        return None
+
     async def async_query(self, company: str, number: str) -> dict:
         """查询运单轨迹（免费即时查询，指令1002）。
 

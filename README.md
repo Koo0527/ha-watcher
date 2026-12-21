@@ -7,7 +7,9 @@
 ## 功能
 
 - **配置流添加运单**：首次配置填快递鸟授权信息（商户ID + API Key），之后添加运单自动复用，无需重复输入
+- **运单自动发现**：提供 `logistics.discover_numbers` 服务，把淘宝/菜鸟/快递短信等通知文本传给它，自动提取单号、识别快递公司、创建跟踪条目，全程无需手动添加
 - **每运单一个 sensor**：状态（在途 / 已揽收 / 已签收 / 疑难件 / 退签 / 退回 / 暂无轨迹），属性含完整轨迹
+- **签收自动清理**：运单签收 7 天后（可改）自动删除条目，保持列表干净
 - **每日定时查询**：默认每天 4 次（上午 09:30 / 11:30，下午 14:30 / 17:30），远低于免费版每日 500 次限额
 - **自定义 Lovelace 卡片**：状态徽章、最新动态、轨迹时间线，跟随 HA 主题
 - **中英文配置界面**
@@ -51,6 +53,8 @@
 
 配置界面语言跟随 HA 用户语言设置（支持中文/英文）。
 
+> **不想手动添加运单？** 配置时勾选「仅保存授权信息」即可跳过添加运单，然后启用下文的「运单自动发现」，运单会自动出现。
+
 ### 3. 添加仪表盘卡片
 
 集成会自动注册卡片资源（storage 模式仪表盘）。如果你的仪表盘使用 `mode: yaml`，需手动在 configuration.yaml 添加：
@@ -82,6 +86,47 @@ max_timeline: 10         # 可选，时间线最多显示条数
 | 下午 | 14:30、17:30 |
 
 另外 HA 启动/重载集成时会立即查询一次。想调整时刻，修改 [const.py](custom_components/logistics/const.py) 中的 `DEFAULT_POLL_TIMES` 后重启 HA。轨迹更新因此最多有约 2 小时延迟，适合日常跟踪，不适合追求秒级更新的场景。
+
+## 运单自动发现
+
+安装时统一设置好快递鸟授权（第一步勾选「仅保存授权信息」即可），之后运单**自动发现、自动清理**，全程无需手动添加。
+
+工作原理：集成提供 `logistics.discover_numbers` 服务，输入任何包含快递单号的文本（发货通知、快递短信、菜鸟提醒），它自动完成三件事：
+
+1. 从文本中提取疑似运单号（自动过滤手机号、日期等误报）
+2. 调用快递鸟「单号识别」接口判定快递公司
+3. 自动创建跟踪条目并生成 sensor，同时弹出通知告知结果
+
+### 自动转发通知（Android 推荐）
+
+在手机 HA 伴侣 App 中开启 **设置 → 通知传感器（Notification sensor）**，然后添加自动化，把收到的快递相关通知自动送入发现服务：
+
+```yaml
+automation:
+  - alias: 快递通知自动发现
+    trigger:
+      # 换成你的设备通知传感器，可在开发者工具搜 last_notification
+      - platform: state
+        entity_id: sensor.pixel_last_notification
+    condition:
+      # 只处理包含单号特征的文本，避免无关通知触发
+      - condition: template
+        value_template: >
+          {{ (trigger.to_state.state ~ ' ' ~ trigger.to_state.attributes.title)
+             is match '.*[A-Za-z0-9]{10,20}.*' }}
+    action:
+      - service: logistics.discover_numbers
+        data:
+          text: >
+            {{ trigger.to_state.attributes.title }}
+            {{ trigger.to_state.state }}
+```
+
+也可在 **开发者工具 → 服务** 中手动调用 `logistics.discover_numbers`，粘贴任意含单号的文本测试。
+
+### 签收自动清理
+
+运单签收后保留 **7 天**（每天 20:00 检查一次），随后自动删除对应条目和 sensor，历史轨迹也随之移除。想调整保留天数，修改 [const.py](custom_components/logistics/const.py) 中的 `DEFAULT_AUTO_REMOVE_DAYS`。
 
 ## 配套自动化（可选）
 
