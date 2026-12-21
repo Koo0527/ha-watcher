@@ -1,6 +1,8 @@
-# Logistics Tracker（快递鸟物流跟踪）
+# HA Watcher（物流跟踪）
 
-一个 Home Assistant 自定义集成：通过**快递鸟免费即时查询 API** 跟踪快递运单，在仪表盘显示包裹状态与轨迹时间线，并支持签收通知、每日物流日报。
+一个 Home Assistant 自定义集成：通过**快递鸟免费即时查询 API** 跟踪快递运单，在仪表盘显示包裹状态与轨迹时间线，并支持运单自动发现、签收通知、每日物流日报。
+
+> 数据源：快递鸟；集成显示名：HA Watcher；内部域名：`logistics`（服务调用为 `logistics.xxx`）。
 
 ![状态](https://img.shields.io/badge/HA-custom_integration-blue) ![快递鸟](https://img.shields.io/badge/数据源-快递鸟免费即时查询-orange)
 
@@ -32,7 +34,7 @@
 2. 把 `custom_components/logistics/` 整个目录复制到 HA 的 `config/custom_components/logistics/`
 3. 重启 Home Assistant
 
-安装后在 **设置 → 设备与服务 → 添加集成** 搜索 **Logistics** 即可看到。
+安装后在 **设置 → 设备与服务 → 添加集成** 搜索 **HA Watcher** 即可看到。
 
 ## 配置步骤
 
@@ -46,7 +48,7 @@
 
 ### 2. 添加集成
 
-1. 设置 → 设备与服务 → 添加集成 → 搜索 **Logistics**
+1. 设置 → 设备与服务 → 添加集成 → 搜索 **HA Watcher**
 2. 第一步填写 **商户ID** 和 **API Key**（仅首次，之后添加运单自动复用）
 3. 第二步选择**快递公司**、填写**运单号**和可选**备注**（备注将作为实体显示名）
 4. 每个运单是一个独立配置条目，重复「添加集成」即可继续添加更多运单

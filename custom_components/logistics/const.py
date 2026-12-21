@@ -1,4 +1,4 @@
-"""Constants for the Logistics Tracker integration."""
+"""Constants for the HA Watcher integration."""
 
 from homeassistant.const import Platform
 

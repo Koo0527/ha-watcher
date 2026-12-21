@@ -1,4 +1,4 @@
-"""The Logistics Tracker integration."""
+"""The HA Watcher integration."""
 
 from __future__ import annotations
 

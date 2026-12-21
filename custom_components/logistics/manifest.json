@@ -1,11 +1,11 @@
 {
   "domain": "logistics",
-  "name": "Logistics Tracker (快递鸟)",
-  "codeowners": ["@you"],
+  "name": "HA Watcher (物流跟踪)",
+  "codeowners": ["@Koo0527"],
   "config_flow": true,
-  "documentation": "https://github.com/you/ha-logistics",
+  "documentation": "https://github.com/Koo0527/ha-watcher",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/you/ha-logistics/issues",
+  "issue_tracker": "https://github.com/Koo0527/ha-watcher/issues",
   "requirements": [],
-  "version": "1.1.0"
+  "version": "1.1.1"
 }
