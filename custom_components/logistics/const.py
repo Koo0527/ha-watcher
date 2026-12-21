@@ -1,0 +1,70 @@
+"""Constants for the Logistics Tracker integration."""
+
+from homeassistant.const import Platform
+
+DOMAIN = "logistics"
+
+# 快递鸟 授权信息
+CONF_EBUSINESS_ID = "ebusiness_id"  # 商户ID（EBusinessID）
+CONF_API_KEY = "api_key"            # API Key
+
+# 运单信息
+CONF_COMPANY = "company"            # 快递公司编码（快递鸟 ShipperCode）
+CONF_TRACKING_NUMBER = "tracking_number"
+CONF_REMARK = "remark"              # 备注，用作实体显示名
+
+QUERY_URL = "https://api.kdniao.com/Ebusiness/EbusinessOrderHandle.aspx"
+REQUEST_TYPE = "1002"  # 即时查询接口指令
+
+# 每日刷新时刻（时, 分）：上午两次、下午两次，每天每运单共4次调用
+# 免费版每日限500次，即使跟踪多个运单也远低于配额
+DEFAULT_POLL_TIMES = (
+    (9, 30),
+    (11, 30),
+    (14, 30),
+    (17, 30),
+)
+
+# 快递公司编码（快递鸟 ShipperCode）-> 中文名
+EXPRESS_COMPANIES = {
+    "ZTO": "中通快递",
+    "YTO": "圆通速递",
+    "STO": "申通快递",
+    "YUNDA": "韵达快递",
+    "SF": "顺丰速运",
+    "EMS": "EMS",
+    "JD": "京东物流",
+    "JT": "极兔速递",
+    "DBL": "德邦快递",
+    "HTKY": "百世快递",
+    "ZJS": "宅急送",
+    "YZPY": "邮政快递包裹",
+    "CNPE": "菜鸟速递（丹鸟）",
+}
+
+# 快递鸟 State 状态码 -> 展示文案
+EXPRESS_STATUS = {
+    "0": "暂无轨迹",
+    "1": "已揽收",
+    "2": "在途",
+    "3": "已签收",
+    "4": "疑难件",
+    "5": "退签",
+    "6": "退回",
+}
+
+# 状态码 -> 卡片徽章颜色（CSS 色）
+STATUS_COLOR = {
+    "0": "#95a5a6",
+    "1": "#2980b9",
+    "2": "#e67e22",
+    "3": "#27ae60",
+    "4": "#c0392b",
+    "5": "#95a5a6",
+    "6": "#95a5a6",
+}
+
+STATUS_NONE = "暂无轨迹"
+
+# 支持的平台
+PLATFORMS = [Platform.SENSOR]

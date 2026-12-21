@@ -1,0 +1,30 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Logistics Tracker",
+        "description": "Enter your kdniao.com API credentials (see the user center at kdniao.com)",
+        "data": {
+          "ebusiness_id": "EBusinessID (merchant ID)",
+          "api_key": "API key"
+        }
+      },
+      "track": {
+        "title": "Add tracking number",
+        "description": "Each config entry tracks one parcel",
+        "data": {
+          "company": "Courier company",
+          "tracking_number": "Tracking number",
+          "remark": "Remark (optional, used as entity name)"
+        }
+      }
+    },
+    "error": {
+      "auth_failed": "Invalid credentials, check EBusinessID and API key",
+      "query_failed": "Query failed, check the tracking number and courier company"
+    },
+    "abort": {
+      "already_configured": "This tracking number is already configured"
+    }
+  }
+}

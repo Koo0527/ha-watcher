@@ -1,0 +1,11 @@
+{
+  "domain": "logistics",
+  "name": "Logistics Tracker (快递鸟)",
+  "codeowners": ["@you"],
+  "config_flow": true,
+  "documentation": "https://github.com/you/ha-logistics",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/you/ha-logistics/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}

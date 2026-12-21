@@ -1,0 +1,30 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "物流跟踪设置",
+        "description": "首次配置需要填写快递鸟的授权信息，可在 kdniao.com 用户中心查看",
+        "data": {
+          "ebusiness_id": "商户ID（EBusinessID）",
+          "api_key": "API Key"
+        }
+      },
+      "track": {
+        "title": "添加运单",
+        "description": "填写要跟踪的运单信息，每个配置条目对应一个运单",
+        "data": {
+          "company": "快递公司",
+          "tracking_number": "运单号",
+          "remark": "备注（可选，将作为实体显示名）"
+        }
+      }
+    },
+    "error": {
+      "auth_failed": "授权信息无效，请检查商户ID和 API Key",
+      "query_failed": "查询运单失败，请检查运单号或快递公司是否正确"
+    },
+    "abort": {
+      "already_configured": "该运单已配置过"
+    }
+  }
+}
