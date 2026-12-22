@@ -14,8 +14,9 @@
 - **签收自动清理**：运单签收 7 天后（可改）自动删除条目，保持列表干净
 - **菜鸟轨迹优先**：配置菜鸟 Cookie 后，轨迹明细（`transitList`）直接取自菜鸟详情接口；快递鸟即时查询降为兜底，菜鸟正常时不再定时调用快递鸟
 - **手动刷新**：`logistics.refresh_parcel` 服务立即从菜鸟重拉指定运单并更新实体；仪表盘卡片右上角刷新按钮带加载中 / 已更新 / 失败反馈
+- **收件 / 寄件分区**：菜鸟自动发现按包裹类型判定方向（裹裹寄件、天猫/淘宝退货 → 寄件，其余 → 收件），运单 sensor 带 `direction` 属性（`receive` / `send`）；手动添加可选方向，选项里可随时调整；仪表盘 `custom:logi-board` 将收件与寄件分栏展示
 - **每日定时查询**：默认每天 4 次（09:30 / 11:30 / 14:30 / 17:30）刷新轨迹
-- **自定义 Lovelace 卡片**：状态徽章、最新动态、轨迹时间线，跟随 HA 主题
+- **自定义 Lovelace 卡片**：概览统计（收件 / 待取件 / 寄件）、待取件卡（已送达驿站/快递柜/家门口，取件码大号显示可复制）、收件/寄件分区板、运单卡（平台徽标、状态徽章、最新动态、轨迹时间线、刷新按钮）、可折叠使用说明卡，跟随 HA 主题
 - **中英文配置界面**
 
 ## 支持的快递公司
@@ -52,7 +53,7 @@
 
 1. 设置 → 设备与服务 → 添加集成 → 搜索 **HA Watcher**
 2. 第一步填写 **商户ID** 和 **API Key**（仅首次，之后添加运单自动复用）
-3. 第二步选择**快递公司**、填写**运单号**和可选**备注**（备注将作为实体显示名）
+3. 第二步选择**快递公司**、填写**运单号**和可选**备注**（备注将作为实体显示名），并选择**包裹方向**（收件 / 寄件，默认收件）
 4. 每个运单是一个独立配置条目，重复「添加集成」即可继续添加更多运单
 
 配置界面语言跟随 HA 用户语言设置（支持中文/英文）。
@@ -73,17 +74,23 @@ lovelace:
 然后编辑仪表盘，手动添加卡片：
 
 ```yaml
-type: custom:logistics-card
-entity: sensor.zhongtong_yt_demo   # 换成你的运单实体
-title: ""                # 可选，覆盖默认标题
+# 全部运单按「收件 / 寄件」分区展示（推荐）
+type: custom:logi-board
 show_timeline: true      # 可选，显示轨迹时间线
 max_timeline: 10         # 可选，时间线最多显示条数
+platform_map:            # 可选，手动指定运单所属电商平台（实体 ID → 平台）
+  sensor.zhongtong_yt_demo: taobao
 ```
+
+- `custom:logi-pickup`：待取件卡片，自动列出已派送成功（驿站 / 快递柜 / 家门口）且尚未取走的收件运单。第一行为送达地点标签，驿站/快递柜旁大号加粗显示取件码（点击复制）；第二行为电商平台标签 + 快递公司 + 运单号。已送达的运单不再出现在 `logi-board` 的收件栏，取走后两处都不再显示（纯前端解析轨迹文案，不额外请求接口）。
+- `custom:logi-parcel`（需要 `entity`）：单张运单卡片；`custom:logi-hero`、`custom:logi-status`、`custom:logi-update`、`custom:logi-guide`：概览统计、连接与发现状态、版本、可折叠使用说明。
+- **平台徽标**：方块图标在能识别电商平台时显示平台品牌徽标（淘宝、天猫、京东、拼多多、抖音、小红书、得物、唯品会、闲鱼、1688 等）；识别依据依次为卡片 `platform_map` → 实体属性（`platform` / `order_source` / `pkg_source` / `shop` 等）→ 备注与轨迹文案关键词；都识别不到时显示快递公司名称首字。
+- 卡片脚本由集成通过 `/api/logistics/card.js` 提供，源码在 [custom_components/logistics/lovelace/logi-cards.js](custom_components/logistics/lovelace/logi-cards.js)；也可复制到 `/config/www/` 后注册 `/local/...` 资源。后者改了脚本记得把 `?v=` 版本号加一（`/local/` 有 31 天缓存）。
 
 ## 轨迹数据源与刷新节奏
 
 - **主数据源：菜鸟详情接口**（`mtop.cnwireless.CNLogisticDetailService.wapqueryLogisticPackageByMailNo`）。配置并启用菜鸟 Cookie 后，每个运单优先用它拉取完整 `transitList` 轨迹明细；sensor 的 `trace_source` 属性标明来源（`cainiao` / `kuaidi_niao`）。
-- **兜底：快递鸟即时查询**。仅当菜鸟未配置/被停用/Cookie 失效/详情接口失败时才调用快递鸟；菜鸟正常时不再消耗快递鸟的每日 500 次额度（单号识别与配置校验仍使用快递鸟）。
+- **兜底：快递鸟即时查询**。仅当菜鸟未配置/被停用/Cookie 失效/详情接口失败时才调用快递鸟；菜鸟正常时不再消耗快递鸟的每日 500 次额度（单号识别与配置校验仍使用快递鸟）。详情接口请求全局串行并保持 1.5 秒最小间隔；遇到菜鸟风控校验（`RGV587`）时不重试，直接回退快递鸟，避免触发更严格限制。
 - **定时刷新**：每天 4 个时刻（09:30、11:30、14:30、17:30），HA 启动/重载集成时额外刷新一次。想调整时刻，修改 [const.py](custom_components/logistics/const.py) 中的 `DEFAULT_POLL_TIMES` 后重启 HA。
 - **手动刷新**：调用 `logistics.refresh_parcel` 服务（`entity_id` 为目标运单 sensor）即可立即重拉并更新实体；服务返回 `ok`、`source`、`traces`、`state` 等信息，仪表盘卡片的刷新按钮即调用此服务。
 
@@ -145,6 +152,8 @@ automation:
 4. Cookie 失效时「发现状态」sensor 变为 `invalid` 并推送提醒，到设置条目选项里粘贴新 Cookie 即可
 
 每天 4 个定时时刻拉取绑定账号近 3 个月的包裹，自动建档（承运商自动映射快递鸟编码，缺失时回退单号识别），与通知发现互为兜底。Cookie 只存 HA 本地，日志不回显。
+
+**包裹方向判定**（v1.5.0）：列表接口的 `type=4` 及 `pkgSource` 为 `GUOGUO_SEND` / `TMALL_RETURN` / `TAOBAO_RETURN`（裹裹寄件、退货）识别为**寄件**，其余（淘宝/天猫/小红书等购物与查件）识别为**收件**，建档时写入 `direction` 字段。手动添加默认收件，可在对应运单的「配置」选项里改为寄件。
 
 ## 配套自动化（可选）
 

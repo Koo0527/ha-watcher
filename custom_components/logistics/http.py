@@ -10,7 +10,7 @@ from homeassistant.components.http import HomeAssistantView
 
 _LOGGER = logging.getLogger(__name__)
 
-CARD_FILE = os.path.join(os.path.dirname(__file__), "lovelace", "logistics-card.js")
+CARD_FILE = os.path.join(os.path.dirname(__file__), "lovelace", "logi-cards.js")
 
 
 class CardView(HomeAssistantView):

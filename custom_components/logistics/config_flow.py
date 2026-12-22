@@ -7,6 +7,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import KuaidiNiaoAuthError, KuaidiNiaoClient, KuaidiNiaoQueryError
@@ -18,15 +19,29 @@ from .const import (
     CONF_CAINIAO_COOKIE,
     CONF_CAINIAO_ENABLED,
     CONF_COMPANY,
+    CONF_DIRECTION,
     CONF_EBUSINESS_ID,
     CONF_REMARK,
     CONF_SOURCE,
     CONF_TRACKING_NUMBER,
     DEFAULT_AUTO_REMOVE_DAYS,
+    DIRECTION_RECEIVE,
+    DIRECTION_SEND,
     DOMAIN,
     EXPRESS_COMPANIES,
     SOURCE_MANUAL,
 )
+
+
+def _direction_selector() -> selector.SelectSelector:
+    """收件 / 寄件下拉选择（标签走 translations 的 selector.direction）。"""
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=[DIRECTION_RECEIVE, DIRECTION_SEND],
+            translation_key=CONF_DIRECTION,
+            mode=selector.SelectSelectorMode.DROPDOWN,
+        )
+    )
 
 
 def _track_schema() -> vol.Schema:
@@ -37,6 +52,7 @@ def _track_schema() -> vol.Schema:
             ),
             vol.Required(CONF_TRACKING_NUMBER): str,
             vol.Optional(CONF_REMARK, default=""): str,
+            vol.Optional(CONF_DIRECTION, default=DIRECTION_RECEIVE): _direction_selector(),
         }
     )
 
@@ -196,6 +212,7 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         creds = pending.get("creds", {})
         remark = pending.get(CONF_REMARK, "")
         source = pending.get(CONF_SOURCE, SOURCE_MANUAL)
+        direction = pending.get(CONF_DIRECTION, DIRECTION_RECEIVE)
 
         await self.async_set_unique_id(f"{company}_{number}")
         self._abort_if_unique_id_configured()
@@ -207,6 +224,7 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONF_TRACKING_NUMBER: number,
                 CONF_REMARK: remark,
                 CONF_SOURCE: source,
+                CONF_DIRECTION: direction or DIRECTION_RECEIVE,
             },
         )
 
@@ -266,16 +284,17 @@ class LogisticsOptionsFlow(config_entries.OptionsFlow):
         self.entry = config_entry
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        is_settings = not self.entry.data.get(CONF_TRACKING_NUMBER)
         if user_input is not None:
             # 未填写新 cookie 时保留旧值
             if (
-                CONF_CAINIAO_COOKIE in user_input
+                is_settings
+                and CONF_CAINIAO_COOKIE in user_input
                 and not user_input[CONF_CAINIAO_COOKIE]
             ):
                 user_input.pop(CONF_CAINIAO_COOKIE)
             return self.async_create_entry(title="", data=user_input)
 
-        is_settings = not self.entry.data.get(CONF_TRACKING_NUMBER)
         schema: dict[Any, Any] = {
             vol.Required(
                 CONF_AUTO_REMOVE_DAYS,
@@ -288,5 +307,11 @@ class LogisticsOptionsFlow(config_entries.OptionsFlow):
                 default=self.entry.options.get(CONF_CAINIAO_ENABLED, True),
             )] = bool
             schema[vol.Optional(CONF_CAINIAO_COOKIE, default="")] = str
+        elif not is_settings:
+            schema[vol.Required(
+                CONF_DIRECTION,
+                default=self.entry.options.get(CONF_DIRECTION)
+                or self.entry.data.get(CONF_DIRECTION, DIRECTION_RECEIVE),
+            )] = _direction_selector()
 
         return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))

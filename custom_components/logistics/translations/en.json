@@ -14,7 +14,8 @@
         "data": {
           "company": "Courier company",
           "tracking_number": "Tracking number",
-          "remark": "Remark (optional, used as entity name)"
+          "remark": "Remark (optional, used as entity name)",
+          "direction": "Parcel direction (receive / send)"
         }
       },
       "cainiao": {
@@ -53,7 +54,8 @@
         "data": {
           "auto_remove_days": "Days to keep signed parcels (auto-delete after)",
           "cainiao_enabled": "Enable Cainiao auto-discovery",
-          "cainiao_cookie": "Update Cainiao cookie (leave empty to keep current)"
+          "cainiao_cookie": "Update Cainiao cookie (leave empty to keep current)",
+          "direction": "Parcel direction (receive / send)"
         }
       }
     }
@@ -82,6 +84,14 @@
           "description": "Parcel sensor entity to refresh",
           "example": "sensor.zhongtong_yt_demo"
         }
+      }
+    }
+  },
+  "selector": {
+    "direction": {
+      "options": {
+        "receive": "Receive",
+        "send": "Send"
       }
     }
   }

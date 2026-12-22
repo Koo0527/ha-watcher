@@ -15,7 +15,8 @@
         "data": {
           "company": "快递公司",
           "tracking_number": "运单号",
-          "remark": "备注（可选，将作为实体显示名）"
+          "remark": "备注（可选，将作为实体显示名）",
+          "direction": "包裹方向（收件 / 寄件）"
         }
       },
       "cainiao": {
@@ -54,7 +55,8 @@
         "data": {
           "auto_remove_days": "签收后保留天数（到期自动删除）",
           "cainiao_enabled": "启用菜鸟自动发现",
-          "cainiao_cookie": "更新菜鸟 Cookie（留空则沿用现有）"
+          "cainiao_cookie": "更新菜鸟 Cookie（留空则沿用现有）",
+          "direction": "包裹方向（收件 / 寄件，默认收件）"
         }
       }
     }
@@ -83,6 +85,14 @@
           "description": "要刷新的运单 sensor 实体",
           "example": "sensor.zhongtong_yt_demo"
         }
+      }
+    }
+  },
+  "selector": {
+    "direction": {
+      "options": {
+        "receive": "收件（别人寄给我）",
+        "send": "寄件（我寄出的）"
       }
     }
   }

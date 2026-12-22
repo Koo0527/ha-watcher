@@ -27,6 +27,7 @@ from .const import (
     CONF_CAINIAO_COOKIE,
     CONF_CAINIAO_ENABLED,
     CONF_COMPANY,
+    CONF_DIRECTION,
     CONF_EBUSINESS_ID,
     CONF_REMARK,
     CONF_SOURCE,
@@ -39,6 +40,7 @@ from .const import (
     COOKIE_STATE_VALID,
     DEFAULT_AUTO_REMOVE_DAYS,
     DEFAULT_POLL_TIMES,
+    DIRECTION_RECEIVE,
     DOMAIN,
     EXPRESS_COMPANIES,
     PLATFORMS,
@@ -323,6 +325,8 @@ class DiscoveryCoordinator(DataUpdateCoordinator[dict]):
             CONF_TRACKING_NUMBER: number,
             CONF_REMARK: "",
             CONF_SOURCE: SOURCE_CAINIAO,
+            CONF_DIRECTION: getattr(parcel, "direction", DIRECTION_RECEIVE)
+            or DIRECTION_RECEIVE,
         }
         result = await self.hass.config_entries.flow.async_init(
             DOMAIN, context={"source": "discover"}

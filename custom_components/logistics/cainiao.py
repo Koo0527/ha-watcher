@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import time
@@ -20,7 +21,12 @@ from typing import Any
 
 import aiohttp
 
-from .const import CAINIAO_READY, TRACE_SOURCE_CAINIAO
+from .const import (
+    CAINIAO_READY,
+    DIRECTION_RECEIVE,
+    DIRECTION_SEND,
+    TRACE_SOURCE_CAINIAO,
+)
 
 
 class CainiaoError(Exception):
@@ -41,6 +47,10 @@ LIST_API = "mtop.cainiao.lpc.packageservice.queryPdsPackageDataList"
 LIST_VERSION = "1.0"
 DETAIL_API = "mtop.cnwireless.CNLogisticDetailService.wapqueryLogisticPackageByMailNo"
 DETAIL_VERSION = "1.0"
+# 详情接口对并发/高频较敏感，多个运单依次请求且保持最小间隔，避免触发风控（RGV587）
+_DETAIL_LOCK = asyncio.Lock()
+_DETAIL_MIN_INTERVAL = 1.5
+_last_detail_at = 0.0
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/122.0 Mobile Safari/537.36"
@@ -58,6 +68,7 @@ class CainiaoParcel:
     company: str = ""       # 承运商名称/编码（用于映射快递鸟 ShipperCode）
     status_text: str = ""
     status_code: str = ""   # 菜鸟原始状态码，如 TRANSPORT / CONSIGN / SIGN
+    direction: str = DIRECTION_RECEIVE  # receive 收件 / send 寄件
 
 
 @dataclass
@@ -126,6 +137,31 @@ def _first(row: dict[str, Any], keys: tuple[str, ...]) -> str:
         if isinstance(value, (str, int, float)) and str(value).strip():
             return str(value).strip()
     return ""
+
+
+# 菜鸟列表里表示「我寄出的」来源：裹裹寄件 + 天猫/淘宝退货
+_SEND_PKG_SOURCES = {"GUOGUO_SEND", "TAOBAO_RETURN", "TMALL_RETURN"}
+_SEND_ORDER_SOURCES = {"10", "14", "15"}  # orderSource：裹裹寄件 / 天猫退货 / 淘宝退货
+
+
+def _parcel_direction(row: dict[str, Any]) -> str:
+    """判断菜鸟包裹方向：我寄出的（含退货）→ send，其余（购买/收到的）→ receive。
+
+    菜鸟列表 type=4 恒为寄件（实测覆盖 GUOGUO_SEND / TMALL_RETURN / TAOBAO_RETURN），
+    1/2/3/8 为淘宝/天猫/小红书等购物或查件包裹（收件）。
+    """
+    pkg_type = str(row.get("type") or "").strip()
+    pkg_source = str(row.get("pkgSource") or "").strip().upper()
+    order_source = str(row.get("orderSource") or "").strip()
+    if (
+        pkg_type == "4"
+        or pkg_source in _SEND_PKG_SOURCES
+        or order_source in _SEND_ORDER_SOURCES
+        or "SEND" in pkg_source
+        or "RETURN" in pkg_source
+    ):
+        return DIRECTION_SEND
+    return DIRECTION_RECEIVE
 
 
 class CainiaoClient:
@@ -230,6 +266,13 @@ class CainiaoClient:
                 continue
             if "API_NOT" in last_ret or "API_UNAUTHORIZED" in last_ret:
                 raise CainiaoError("接口不存在或账号无权限访问")
+            if (
+                "RGV587" in last_ret
+                or "FAIL_SYS_USER_VALIDATE" in last_ret
+                or "被挤爆" in last_ret
+            ):
+                # 淘宝风控校验（非登录失效）：立刻上报，不再重试以免加剧风控
+                raise CainiaoRateLimitError("菜鸟接口触发风控校验，请稍后再试")
             # 其他 ret 错误也重试一次（签名漂移场景）
             continue
 
@@ -281,6 +324,7 @@ class CainiaoClient:
                         ),
                         status_text=_first(row, ("logisticsStatusDesc", "statusDesc", "logisticsStatus")),
                         status_code=_first(row, ("logisticsStatus", "logisticsStatusCode")),
+                        direction=_parcel_direction(row),
                     )
                 )
 
@@ -296,6 +340,7 @@ class CainiaoClient:
         cpCode 仅作精确匹配；部分承运商编码与快递鸟不一致，带 cpCode 失败时
         自动回退为仅 mailNo 查询（实测详情接口只带 mailNo 也能定位）。
         """
+        global _last_detail_at
         if not number:
             raise CainiaoError("缺少运单号")
 
@@ -305,42 +350,50 @@ class CainiaoClient:
         payloads.append({"mailNo": number})
 
         last_err: CainiaoError | None = None
-        for payload in payloads:
-            try:
-                root = await self._async_call(DETAIL_API, payload, DETAIL_VERSION)
-            except CainiaoCookieError:
-                raise
-            except CainiaoError as err:
-                last_err = err
-                continue
-
-            data = _as_dict(root.get("data"))
-            if not data:
-                last_err = CainiaoError("菜鸟详情接口未返回数据")
-                continue
-
-            traces: list[CainiaoTrace] = []
-            for item in data.get("transitList") or []:
-                if not isinstance(item, dict):
+        # 串行化各个运单的详情请求并保持最小间隔
+        async with _DETAIL_LOCK:
+            for payload in payloads:
+                wait = _DETAIL_MIN_INTERVAL - (time.monotonic() - _last_detail_at)
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                _last_detail_at = time.monotonic()
+                try:
+                    root = await self._async_call(DETAIL_API, payload, DETAIL_VERSION)
+                except CainiaoCookieError:
+                    raise
+                except CainiaoRateLimitError:
+                    raise
+                except CainiaoError as err:
+                    last_err = err
                     continue
-                tm = _first(item, ("time", "acceptTime", "statusTime"))
-                msg = _first(item, ("message", "desc", "statusDesc", "acceptStation"))
-                if not tm and not msg:
+
+                data = _as_dict(root.get("data"))
+                if not data:
+                    last_err = CainiaoError("菜鸟详情接口未返回数据")
                     continue
-                traces.append(
-                    CainiaoTrace(time=tm, message=msg, action=_first(item, ("action",)))
+
+                traces: list[CainiaoTrace] = []
+                for item in data.get("transitList") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    tm = _first(item, ("time", "acceptTime", "statusTime"))
+                    msg = _first(item, ("message", "desc", "statusDesc", "acceptStation"))
+                    if not tm and not msg:
+                        continue
+                    traces.append(
+                        CainiaoTrace(time=tm, message=msg, action=_first(item, ("action",)))
+                    )
+                # 协议按时间升序返回；显式再排一次，兼容个别承运商乱序
+                traces.sort(key=lambda t: t.time or "")
+                ps = _as_dict(data.get("packageStatus"))
+                return CainiaoDetail(
+                    number=number,
+                    status_code=_first(data, ("logisticStatus",))
+                    or _first(ps, ("newStatusCode", "statusCode", "status")),
+                    status_text=_first(data, ("logisticStatusDesc",))
+                    or _first(ps, ("newStatusDesc", "status")),
+                    traces=traces,
                 )
-            # 协议按时间升序返回；显式再排一次，兼容个别承运商乱序
-            traces.sort(key=lambda t: t.time or "")
-            ps = _as_dict(data.get("packageStatus"))
-            return CainiaoDetail(
-                number=number,
-                status_code=_first(data, ("logisticStatus",))
-                or _first(ps, ("newStatusCode", "statusCode", "status")),
-                status_text=_first(data, ("logisticStatusDesc",))
-                or _first(ps, ("newStatusDesc", "status")),
-                traces=traces,
-            )
 
         raise last_err or CainiaoError("菜鸟详情接口无响应")
 

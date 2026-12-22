@@ -13,12 +13,14 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     CONF_COMPANY,
+    CONF_DIRECTION,
     CONF_REMARK,
     CONF_TRACKING_NUMBER,
     COOKIE_STATE_DISABLED,
     COOKIE_STATE_ERROR,
     COOKIE_STATE_INVALID,
     COOKIE_STATE_VALID,
+    DIRECTION_RECEIVE,
     DOMAIN,
     EXPRESS_COMPANIES,
     EXPRESS_STATUS,
@@ -79,6 +81,8 @@ class LogisticsSensor(CoordinatorEntity, SensorEntity):
             "company_name": EXPRESS_COMPANIES.get(self._entry.data[CONF_COMPANY]),
             "tracking_number": self._entry.data[CONF_TRACKING_NUMBER],
             "source": self._entry.data.get("source", "manual"),
+            "direction": self._entry.options.get(CONF_DIRECTION)
+            or self._entry.data.get(CONF_DIRECTION, DIRECTION_RECEIVE),
             "trace_source": data.get("trace_source", "kuaidi_niao"),
             "status_code": data.get("state"),
             "is_signed": data.get("ischeck") is True,
