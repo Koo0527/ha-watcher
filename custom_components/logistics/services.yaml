@@ -12,3 +12,12 @@ discover_numbers:
       description: 可选，作为自动创建运单的显示名
       required: false
       example: 淘宝订单
+refresh_parcel:
+  name: 刷新运单轨迹
+  description: 立即从菜鸟重新拉取该运单的轨迹明细并更新实体（菜鸟不可用时回退快递鸟）
+  fields:
+    entity_id:
+      name: 运单实体
+      description: 要刷新的运单 sensor 实体
+      required: true
+      example: sensor.zhongtong_yt_demo

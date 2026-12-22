@@ -20,7 +20,7 @@ from typing import Any
 
 import aiohttp
 
-from .const import CAINIAO_READY
+from .const import CAINIAO_READY, TRACE_SOURCE_CAINIAO
 
 
 class CainiaoError(Exception):
@@ -39,6 +39,8 @@ MTOP_BASE = "https://h5api.m.taobao.com/h5"
 MTOP_APP_KEY = "12574478"
 LIST_API = "mtop.cainiao.lpc.packageservice.queryPdsPackageDataList"
 LIST_VERSION = "1.0"
+DETAIL_API = "mtop.cnwireless.CNLogisticDetailService.wapqueryLogisticPackageByMailNo"
+DETAIL_VERSION = "1.0"
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/122.0 Mobile Safari/537.36"
@@ -56,6 +58,25 @@ class CainiaoParcel:
     company: str = ""       # 承运商名称/编码（用于映射快递鸟 ShipperCode）
     status_text: str = ""
     status_code: str = ""   # 菜鸟原始状态码，如 TRANSPORT / CONSIGN / SIGN
+
+
+@dataclass
+class CainiaoTrace:
+    """菜鸟详情接口返回的单个轨迹节点。"""
+
+    time: str
+    message: str
+    action: str = ""
+
+
+@dataclass
+class CainiaoDetail:
+    """菜鸟详情接口（按运单号）返回的轨迹明细。"""
+
+    number: str
+    status_code: str = ""   # logisticStatus，如 ON_THE_ROAD / TRANSPORT / SIGN
+    status_text: str = ""   # logisticStatusDesc，如 运输中 / 已签收
+    traces: list[CainiaoTrace] = field(default_factory=list)  # 按时间升序（旧→新）
 
 
 def normalize_cookie(raw: str) -> dict[str, str]:
@@ -148,11 +169,13 @@ class CainiaoClient:
                 if morsel.value:
                     self._cookies[key] = morsel.value
 
-    async def _async_call(self, api: str, data: dict[str, Any]) -> dict[str, Any]:
+    async def _async_call(
+        self, api: str, data: dict[str, Any], version: str = LIST_VERSION
+    ) -> dict[str, Any]:
         if not CAINIAO_READY or not self.configured:
             raise CainiaoError("菜鸟客户端未配置（缺少有效 cookie）")
 
-        url = f"{MTOP_BASE}/{api.lower()}/{LIST_VERSION}/"
+        url = f"{MTOP_BASE}/{api.lower()}/{version}/"
         data_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         last_ret = ""
 
@@ -164,7 +187,7 @@ class CainiaoClient:
                 "t": timestamp,
                 "sign": self._sign(extract_token(self._cookies), timestamp, data_json),
                 "api": api,
-                "v": LIST_VERSION,
+                "v": version,
                 "type": "originaljson",
                 "dataType": "json",
                 "data": data_json,
@@ -265,3 +288,126 @@ class CainiaoClient:
                 break
 
         return parcels
+
+    async def async_get_detail(self, number: str, cp_code: str = "") -> CainiaoDetail:
+        """按运单号拉取菜鸟轨迹明细（transitList，旧→新）。
+
+        列表接口只有 lastLogisticDetail（最后一条），详情接口才有完整 transitList。
+        cpCode 仅作精确匹配；部分承运商编码与快递鸟不一致，带 cpCode 失败时
+        自动回退为仅 mailNo 查询（实测详情接口只带 mailNo 也能定位）。
+        """
+        if not number:
+            raise CainiaoError("缺少运单号")
+
+        payloads: list[dict[str, Any]] = []
+        if cp_code:
+            payloads.append({"mailNo": number, "cpCode": cp_code})
+        payloads.append({"mailNo": number})
+
+        last_err: CainiaoError | None = None
+        for payload in payloads:
+            try:
+                root = await self._async_call(DETAIL_API, payload, DETAIL_VERSION)
+            except CainiaoCookieError:
+                raise
+            except CainiaoError as err:
+                last_err = err
+                continue
+
+            data = _as_dict(root.get("data"))
+            if not data:
+                last_err = CainiaoError("菜鸟详情接口未返回数据")
+                continue
+
+            traces: list[CainiaoTrace] = []
+            for item in data.get("transitList") or []:
+                if not isinstance(item, dict):
+                    continue
+                tm = _first(item, ("time", "acceptTime", "statusTime"))
+                msg = _first(item, ("message", "desc", "statusDesc", "acceptStation"))
+                if not tm and not msg:
+                    continue
+                traces.append(
+                    CainiaoTrace(time=tm, message=msg, action=_first(item, ("action",)))
+                )
+            # 协议按时间升序返回；显式再排一次，兼容个别承运商乱序
+            traces.sort(key=lambda t: t.time or "")
+            ps = _as_dict(data.get("packageStatus"))
+            return CainiaoDetail(
+                number=number,
+                status_code=_first(data, ("logisticStatus",))
+                or _first(ps, ("newStatusCode", "statusCode", "status")),
+                status_text=_first(data, ("logisticStatusDesc",))
+                or _first(ps, ("newStatusDesc", "status")),
+                traces=traces,
+            )
+
+        raise last_err or CainiaoError("菜鸟详情接口无响应")
+
+
+# 菜鸟 logisticStatus / 轨迹 action → 快递鸟 State 码（sensor 展示与卡片状态用）
+_CAINIAO_STATE_MAP = {
+    "CREATE": "0",
+    "CONSIGN": "1",
+    "JIJIAN_CONSIGN": "1",
+    "ACCEPT": "1",
+    "GOT": "1",
+    "TMS_ACCEPT": "1",
+    "TRANSPORT": "2",
+    "ON_THE_ROAD": "2",
+    "DELIVERING": "2",
+    "DELIVERING_TO_STATION": "2",
+    "TMS_STATION_IN": "2",
+    "TMS_STATION_OUT": "2",
+    "TMS_TRANSFER": "2",
+    "TMS_TRANSIT": "2",
+    "SIGN": "3",
+    "SIGNED": "3",
+    "PROBLEM": "4",
+    "ABNORMAL": "4",
+    "REJECT": "4",
+    "REJECTED": "4",
+    "RETURN_SIGN": "5",
+    "RETURN": "6",
+    "RETURNING": "6",
+}
+
+
+def _cainiao_state(detail: CainiaoDetail) -> str:
+    """把菜鸟详情状态归一到 0-6（与快递鸟 State 语义一致）。"""
+    code = (detail.status_code or "").strip().upper()
+    text = detail.status_text or ""
+    if code in ("SIGN", "SIGNED") or "已签收" in text or "已妥收" in text:
+        return "3"
+    if "退签" in text:
+        return "5"
+    if "退回" in text:
+        return "6"
+    if any(k in text for k in ("疑难", "异常", "拒收")):
+        return "4"
+    if code in _CAINIAO_STATE_MAP:
+        return _CAINIAO_STATE_MAP[code]
+    if "签收" in text:
+        return "3"
+    if any(k in text for k in ("派送", "运输", "在途")):
+        return "2"
+    if any(k in text for k in ("揽收", "取件", "发货")):
+        return "1"
+    # 无可用状态码与文案时按轨迹动作推断
+    actions = [t.action.upper() for t in detail.traces if t.action]
+    if not actions or all(a == "CREATE" for a in actions):
+        return "0"
+    if any(a.startswith("TMS_") or a in ("TRANSPORT", "ON_THE_ROAD", "DELIVERING") for a in actions):
+        return "2"
+    return "1"
+
+
+def detail_to_result(detail: CainiaoDetail) -> dict[str, Any]:
+    """菜鸟详情 → coordinator 统一结果（与快递鸟结果同构，外加 trace_source）。"""
+    state = _cainiao_state(detail)
+    return {
+        "state": state,
+        "ischeck": state == "3",
+        "traces": [{"time": t.time, "message": t.message} for t in detail.traces],
+        "trace_source": TRACE_SOURCE_CAINIAO,
+    }

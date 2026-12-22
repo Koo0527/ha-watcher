@@ -1,8 +1,8 @@
 # HA Watcher（物流跟踪）
 
-一个 Home Assistant 自定义集成：通过**快递鸟免费即时查询 API** 跟踪快递运单，在仪表盘显示包裹状态与轨迹时间线，并支持运单自动发现、签收通知、每日物流日报。
+一个 Home Assistant 自定义集成：通过**菜鸟详情接口**（主数据源）与**快递鸟即时查询 API**（兜底）跟踪快递运单，在仪表盘显示包裹状态与轨迹时间线，并支持运单自动发现、手动刷新、签收通知、每日物流日报。
 
-> 数据源：快递鸟；集成显示名：HA Watcher；内部域名：`logistics`（服务调用为 `logistics.xxx`）。
+> 数据源：菜鸟（轨迹明细）+ 快递鸟（兜底）；集成显示名：HA Watcher；内部域名：`logistics`（服务调用为 `logistics.xxx`）。
 
 ![状态](https://img.shields.io/badge/HA-custom_integration-blue) ![快递鸟](https://img.shields.io/badge/数据源-快递鸟免费即时查询-orange)
 
@@ -12,7 +12,9 @@
 - **运单自动发现**：提供 `logistics.discover_numbers` 服务，把淘宝/菜鸟/快递短信等通知文本传给它，自动提取单号、识别快递公司、创建跟踪条目，全程无需手动添加
 - **每运单一个 sensor**：状态（在途 / 已揽收 / 已签收 / 疑难件 / 退签 / 退回 / 暂无轨迹），属性含完整轨迹
 - **签收自动清理**：运单签收 7 天后（可改）自动删除条目，保持列表干净
-- **每日定时查询**：默认每天 4 次（上午 09:30 / 11:30，下午 14:30 / 17:30），远低于免费版每日 500 次限额
+- **菜鸟轨迹优先**：配置菜鸟 Cookie 后，轨迹明细（`transitList`）直接取自菜鸟详情接口；快递鸟即时查询降为兜底，菜鸟正常时不再定时调用快递鸟
+- **手动刷新**：`logistics.refresh_parcel` 服务立即从菜鸟重拉指定运单并更新实体；仪表盘卡片右上角刷新按钮带加载中 / 已更新 / 失败反馈
+- **每日定时查询**：默认每天 4 次（09:30 / 11:30 / 14:30 / 17:30）刷新轨迹
 - **自定义 Lovelace 卡片**：状态徽章、最新动态、轨迹时间线，跟随 HA 主题
 - **中英文配置界面**
 
@@ -78,16 +80,19 @@ show_timeline: true      # 可选，显示轨迹时间线
 max_timeline: 10         # 可选，时间线最多显示条数
 ```
 
-## 查询节奏
+## 轨迹数据源与刷新节奏
 
-免费即时查询接口**每日限调用 500 次**。本集成默认每天每个运单只查 **4 次**：
+- **主数据源：菜鸟详情接口**（`mtop.cnwireless.CNLogisticDetailService.wapqueryLogisticPackageByMailNo`）。配置并启用菜鸟 Cookie 后，每个运单优先用它拉取完整 `transitList` 轨迹明细；sensor 的 `trace_source` 属性标明来源（`cainiao` / `kuaidi_niao`）。
+- **兜底：快递鸟即时查询**。仅当菜鸟未配置/被停用/Cookie 失效/详情接口失败时才调用快递鸟；菜鸟正常时不再消耗快递鸟的每日 500 次额度（单号识别与配置校验仍使用快递鸟）。
+- **定时刷新**：每天 4 个时刻（09:30、11:30、14:30、17:30），HA 启动/重载集成时额外刷新一次。想调整时刻，修改 [const.py](custom_components/logistics/const.py) 中的 `DEFAULT_POLL_TIMES` 后重启 HA。
+- **手动刷新**：调用 `logistics.refresh_parcel` 服务（`entity_id` 为目标运单 sensor）即可立即重拉并更新实体；服务返回 `ok`、`source`、`traces`、`state` 等信息，仪表盘卡片的刷新按钮即调用此服务。
 
-| 时段 | 时刻 |
-|---|---|
-| 上午 | 09:30、11:30 |
-| 下午 | 14:30、17:30 |
-
-另外 HA 启动/重载集成时会立即查询一次。想调整时刻，修改 [const.py](custom_components/logistics/const.py) 中的 `DEFAULT_POLL_TIMES` 后重启 HA。轨迹更新因此最多有约 2 小时延迟，适合日常跟踪，不适合追求秒级更新的场景。
+```yaml
+action:
+  - service: logistics.refresh_parcel
+    data:
+      entity_id: sensor.zhongtong_yt_demo
+```
 
 ## 运单自动发现
 
@@ -130,9 +135,9 @@ automation:
 
 运单签收后保留 **7 天**（每天 20:00 检查一次），随后自动删除对应条目和 sensor，历史轨迹也随之移除。想调整保留天数，修改 [const.py](custom_components/logistics/const.py) 中的 `DEFAULT_AUTO_REMOVE_DAYS`。
 
-## 菜鸟自动发现（v1.3.0 正式启用）
+## 菜鸟自动发现与菜鸟轨迹（v1.3.0 发现 / v1.4.0 轨迹主数据源）
 
-通过**淘宝 H5 MTOP 网关**（`h5api.m.taobao.com`，协议经 GuoTrace/ParcelHelper 确认）拉取名下运单并自动建档，轨迹查询仍走快递鸟官方接口：
+通过**淘宝 H5 MTOP 网关**（`h5api.m.taobao.com`，协议经 GuoTrace/ParcelHelper 确认）拉取名下运单并自动建档；v1.4.0 起运单的**轨迹明细也直接来自菜鸟详情接口**（`transitList`），与菜鸟 App 展示一致，快递鸟降为兜底：
 
 1. 在手机或电脑浏览器登录 `h5.m.taobao.com/mlapp/olist.html`（淘宝/菜鸟包裹页）
 2. 复制该域的完整 Cookie（必须含 `unb`、`_m_h5_tk` 等字段；支持 EditThisCookie JSON 数组或原始 Cookie 头两种格式）

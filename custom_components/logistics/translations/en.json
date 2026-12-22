@@ -72,6 +72,17 @@
           "description": "Optional display name for the discovered parcel"
         }
       }
+    },
+    "refresh_parcel": {
+      "name": "Refresh parcel trace",
+      "description": "Immediately re-fetch the trace details from Cainiao and update the entity (falls back to KuaidiNiao when Cainiao is unavailable)",
+      "fields": {
+        "entity_id": {
+          "name": "Parcel entity",
+          "description": "Parcel sensor entity to refresh",
+          "example": "sensor.zhongtong_yt_demo"
+        }
+      }
     }
   }
 }

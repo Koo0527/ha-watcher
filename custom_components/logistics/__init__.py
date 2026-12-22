@@ -6,14 +6,20 @@ import logging
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .api import KuaidiNiaoClient, KuaidiNiaoError
-from .cainiao import CainiaoClient, CainiaoCookieError, CainiaoError
+from .cainiao import (
+    CainiaoClient,
+    CainiaoCookieError,
+    CainiaoError,
+    detail_to_result,
+)
 from .const import (
     CAINIAO_READY,
     CONF_API_KEY,
@@ -37,8 +43,11 @@ from .const import (
     EXPRESS_COMPANIES,
     PLATFORMS,
     SERVICE_DISCOVER,
+    SERVICE_REFRESH,
     SOURCE_CAINIAO,
     SOURCE_NOTIFICATION,
+    TRACE_SOURCE_CAINIAO,
+    TRACE_SOURCE_KUAIDINIAO,
 )
 from .discovery import extract_numbers
 
@@ -51,6 +60,8 @@ DISCOVER_SCHEMA = vol.Schema(
     }
 )
 
+REFRESH_SCHEMA = vol.Schema({vol.Required("entity_id"): str})
+
 
 def _settings_entry(hass: HomeAssistant):
     """全局设置条目（无运单号、含授权信息）。"""
@@ -58,6 +69,31 @@ def _settings_entry(hass: HomeAssistant):
         if not entry.data.get(CONF_TRACKING_NUMBER) and entry.data.get(CONF_EBUSINESS_ID):
             return entry
     return None
+
+
+def _cainiao_cookie(hass: HomeAssistant) -> tuple[str, bool]:
+    """读取当前的菜鸟授权配置（仅内存使用，绝不写入日志）。"""
+    settings = _settings_entry(hass)
+    if settings is None:
+        return "", False
+    cookie = (
+        settings.options.get(CONF_CAINIAO_COOKIE)
+        or settings.data.get(CONF_CAINIAO_COOKIE)
+        or ""
+    )
+    enabled = bool(settings.options.get(CONF_CAINIAO_ENABLED, True))
+    return cookie, enabled
+
+
+def _new_cainiao_client(hass: HomeAssistant) -> CainiaoClient | None:
+    """按当前选项构造菜鸟客户端；每次现取 cookie，选项更新后无需重载即可生效。"""
+    if not CAINIAO_READY:
+        return None
+    cookie, enabled = _cainiao_cookie(hass)
+    if not enabled or not cookie:
+        return None
+    client = CainiaoClient(async_get_clientsession(hass), cookie)
+    return client if client.configured else None
 
 
 def _auto_remove_days(hass: HomeAssistant) -> int:
@@ -97,7 +133,31 @@ class LogisticsCoordinator(DataUpdateCoordinator[dict | None]):
         while self._time_unsubs:
             self._time_unsubs.pop()()
 
-    async def _async_update_data(self) -> dict | None:
+    async def _async_fetch_cainiao(self) -> dict | None:
+        """菜鸟详情接口（主数据源）；未启用/失效/失败时返回 None，交给快递鸟兜底。"""
+        client = _new_cainiao_client(self.hass)
+        if client is None:
+            return None
+        try:
+            detail = await client.async_get_detail(
+                self.entry.data[CONF_TRACKING_NUMBER],
+                self.entry.data.get(CONF_COMPANY, ""),
+            )
+        except CainiaoCookieError as err:
+            _LOGGER.warning("菜鸟登录态失效，本次回退快递鸟查询: %s", err)
+            return None
+        except CainiaoError as err:
+            _LOGGER.warning("菜鸟轨迹查询失败，本次回退快递鸟查询: %s", err)
+            return None
+        if not detail.traces:
+            # 尚未揽收的新单可能暂无 transitList，状态仍以菜鸟返回为准
+            _LOGGER.debug(
+                "菜鸟详情暂无轨迹: %s", self.entry.data[CONF_TRACKING_NUMBER]
+            )
+        return detail_to_result(detail)
+
+    async def _async_fetch_kuaidiniao(self) -> dict:
+        """快递鸟即时查询（兜底数据源）。"""
         try:
             result = await self.client.async_query(
                 self.entry.data[CONF_COMPANY],
@@ -105,6 +165,17 @@ class LogisticsCoordinator(DataUpdateCoordinator[dict | None]):
             )
         except KuaidiNiaoError as err:
             raise UpdateFailed(str(err)) from err
+        result = dict(result)
+        result["trace_source"] = TRACE_SOURCE_KUAIDINIAO
+        return result
+
+    async def _async_update_data(self) -> dict | None:
+        # 轨迹优先走菜鸟详情接口；未配置/停用/失败时才调用快递鸟（不再定时轮询快递鸟）
+        result = await self._async_fetch_cainiao()
+        if result is None:
+            result = await self._async_fetch_kuaidiniao()
+        result = dict(result)
+        result["fetched_at"] = dt_util.utcnow().isoformat()
 
         if result.get("state") == "3" and not self.entry.data.get(CONF_SIGNED_AT):
             self.hass.async_create_task(self._mark_signed())
@@ -383,6 +454,38 @@ def _register_services(hass: HomeAssistant) -> None:
 
     hass.services.async_register(
         DOMAIN, SERVICE_DISCOVER, _handle_discover, schema=DISCOVER_SCHEMA
+    )
+
+    async def _handle_refresh(call: ServiceCall) -> dict:
+        """手动刷新单个运单：菜鸟优先、快递鸟兜底，返回响应供卡片展示结果。"""
+        entity_id = call.data["entity_id"]
+        ent_reg = er.async_get(hass)
+        ent = ent_reg.async_get(entity_id)
+        if ent is None or ent.platform != DOMAIN:
+            return {"ok": False, "error": "unknown_entity", "message": "找不到该物流运单实体"}
+        coordinator = hass.data.get(DOMAIN, {}).get(ent.unique_id)
+        if not isinstance(coordinator, LogisticsCoordinator):
+            return {"ok": False, "error": "not_refreshable", "message": "该实体不支持刷新轨迹"}
+        await coordinator.async_refresh()
+        if not coordinator.last_update_success:
+            return {"ok": False, "error": "refresh_failed", "message": "刷新失败，请检查菜鸟授权或网络"}
+        data = coordinator.data or {}
+        return {
+            "ok": True,
+            "entity_id": entity_id,
+            "source": data.get("trace_source", TRACE_SOURCE_KUAIDINIAO),
+            "traces": len(data.get("traces") or []),
+            "state": data.get("state"),
+            "signed": bool(data.get("ischeck")),
+            "updated": dt_util.utcnow().isoformat(),
+        }
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_REFRESH,
+        _handle_refresh,
+        schema=REFRESH_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
     )
 
 

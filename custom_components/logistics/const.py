@@ -17,7 +17,12 @@ CONF_SIGNED_AT = "signed_at"        # 运单签收时间（自动清理用）
 CONF_AUTO_REMOVE_DAYS = "auto_remove_days"  # 签收后 N 天自动删除
 
 SERVICE_DISCOVER = "discover_numbers"  # 从文本发现运单服务名
+SERVICE_REFRESH = "refresh_parcel"     # 手动刷新单个运单轨迹
 DEFAULT_AUTO_REMOVE_DAYS = 7           # 签收后保留天数，超过后自动删除条目
+
+# 轨迹数据源标签（sensor.trace_source 属性）
+TRACE_SOURCE_CAINIAO = "cainiao"       # 菜鸟详情接口（主数据源）
+TRACE_SOURCE_KUAIDINIAO = "kuaidi_niao"  # 快递鸟即时查询（兜底）
 
 # 菜鸟自动发现（v1.3.0 起启用，协议经 GuoTrace/ParcelHelper 确认）
 CONF_CAINIAO_COOKIE = "cainiao_cookie"

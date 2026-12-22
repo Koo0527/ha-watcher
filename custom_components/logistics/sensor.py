@@ -79,6 +79,7 @@ class LogisticsSensor(CoordinatorEntity, SensorEntity):
             "company_name": EXPRESS_COMPANIES.get(self._entry.data[CONF_COMPANY]),
             "tracking_number": self._entry.data[CONF_TRACKING_NUMBER],
             "source": self._entry.data.get("source", "manual"),
+            "trace_source": data.get("trace_source", "kuaidi_niao"),
             "status_code": data.get("state"),
             "is_signed": data.get("ischeck") is True,
             "latest_message": latest.get("message") if latest else None,
@@ -87,7 +88,8 @@ class LogisticsSensor(CoordinatorEntity, SensorEntity):
                 {"time": item.get("time"), "message": item.get("message")}
                 for item in trace
             ],
-            "last_update": getattr(self.coordinator, "last_update_success_time", None),
+            "last_update": data.get("fetched_at")
+            or getattr(self.coordinator, "last_update_success_time", None),
         }
 
 
