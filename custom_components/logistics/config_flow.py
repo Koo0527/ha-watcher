@@ -119,6 +119,10 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         menu = ["track", "cainiao", "save_auth"] if CAINIAO_READY else ["track", "save_auth"]
         return self.async_show_menu(step_id="menu", menu_options=menu)
 
+    async def async_step_menu(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """功能菜单：添加运单 / 菜鸟自动发现 / 仅保存授权。"""
+        return await self._show_menu()
+
     async def async_step_track(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """手动添加运单。"""
         errors: dict[str, str] = {}
@@ -181,9 +185,11 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_discover(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """自动发现建档：discover_numbers 服务触发，数据来自 pending_discover。"""
-        pending = (self.hass.data[DOMAIN].get("pending_discover", {}) or {}).pop(
-            self.flow_id, None
-        ) or {}
+        pending_map = self.hass.data[DOMAIN].get("pending_discover", {}) or {}
+        pending = pending_map.pop("_next", None)
+        if pending is None:
+            pending = pending_map.pop(self.flow_id, None)
+        pending = pending or {}
 
         company = pending.get(CONF_COMPANY)
         number = pending.get(CONF_TRACKING_NUMBER)

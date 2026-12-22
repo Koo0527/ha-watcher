@@ -72,7 +72,7 @@ lovelace:
 
 ```yaml
 type: custom:logistics-card
-entity: sensor.zhongtong_yt1234567890   # 换成你的运单实体
+entity: sensor.zhongtong_yt_demo   # 换成你的运单实体
 title: ""                # 可选，覆盖默认标题
 show_timeline: true      # 可选，显示轨迹时间线
 max_timeline: 10         # 可选，时间线最多显示条数
@@ -153,7 +153,7 @@ automation:
     trigger:
       - platform: state
         entity_id:
-          - sensor.zhongtong_yt1234567890   # 换成你的运单实体
+          - sensor.zhongtong_yt_demo   # 换成你的运单实体
         to: "已签收"
     condition:
       - condition: template

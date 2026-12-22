@@ -55,6 +55,7 @@ class CainiaoParcel:
     number: str
     company: str = ""       # 承运商名称/编码（用于映射快递鸟 ShipperCode）
     status_text: str = ""
+    status_code: str = ""   # 菜鸟原始状态码，如 TRANSPORT / CONSIGN / SIGN
 
 
 def normalize_cookie(raw: str) -> dict[str, str]:
@@ -244,9 +245,19 @@ class CainiaoClient:
                         number=number,
                         company=_first(
                             row,
-                            ("cpName", "companyName", "carrierName", "cpCode", "expressCompanyName", "logo"),
+                            (
+                                "partnerName",
+                                "partnerCode",
+                                "cpName",
+                                "companyName",
+                                "carrierName",
+                                "cpCode",
+                                "expressCompanyName",
+                                "logo",
+                            ),
                         ),
                         status_text=_first(row, ("logisticsStatusDesc", "statusDesc", "logisticsStatus")),
+                        status_code=_first(row, ("logisticsStatus", "logisticsStatusCode")),
                     )
                 )
 

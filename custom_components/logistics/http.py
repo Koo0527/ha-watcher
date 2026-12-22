@@ -21,6 +21,10 @@ class CardView(HomeAssistantView):
 
     url = "/api/logistics/card.js"
     name = "api:logistics:card"
+    # Lovelace 用 <script type="module"> 加载卡片资源，浏览器不会附带 Authorization 头；
+    # 若沿用默认 requires_auth=True 会返回 401，卡片显示「配置错误」。
+    # 此文件为纯前端静态 JS，不含任何凭据或用户数据，可公开访问。
+    requires_auth = False
 
     async def get(self, request: web.Request) -> web.Response:
         if not os.path.isfile(CARD_FILE):

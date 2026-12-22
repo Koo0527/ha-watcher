@@ -24,6 +24,15 @@
         "data": {
           "cainiao_cookie": "菜鸟 Cookie"
         }
+      },
+      "menu": {
+        "title": "HA Watcher 物流跟踪",
+        "description": "授权校验已通过，请选择下一步操作",
+        "menu_options": {
+          "track": "添加运单",
+          "cainiao": "配置菜鸟自动发现",
+          "save_auth": "仅保存授权信息"
+        }
       }
     },
     "error": {

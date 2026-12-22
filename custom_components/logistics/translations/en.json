@@ -23,6 +23,15 @@
         "data": {
           "cainiao_cookie": "Cainiao cookie"
         }
+      },
+      "menu": {
+        "title": "HA Watcher",
+        "description": "Credentials verified. Choose what to do next",
+        "menu_options": {
+          "track": "Add tracking number",
+          "cainiao": "Cainiao auto-discovery",
+          "save_auth": "Save credentials only"
+        }
       }
     },
     "error": {

@@ -35,6 +35,7 @@ from .const import (
     DEFAULT_POLL_TIMES,
     DOMAIN,
     EXPRESS_COMPANIES,
+    PLATFORMS,
     SERVICE_DISCOVER,
     SOURCE_CAINIAO,
     SOURCE_NOTIFICATION,
@@ -211,6 +212,10 @@ class DiscoveryCoordinator(DataUpdateCoordinator[dict]):
         if not number:
             return False
 
+        # 已签收的包裹不自动建档（只跟踪未签收运单）
+        if _is_signed(parcel):
+            return False
+
         existing = {
             e.data.get(CONF_TRACKING_NUMBER)
             for e in self.hass.config_entries.async_entries(DOMAIN)
@@ -238,22 +243,34 @@ class DiscoveryCoordinator(DataUpdateCoordinator[dict]):
             _LOGGER.info("菜鸟运单 %s 无法确定快递公司，跳过", number)
             return False
 
-        flow = await self.hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": "discover"}
-        )
+        # 注意：source=discover 时 async_init 会立即执行 async_step_discover，
+        # 因此 pending 必须在 async_init 之前放入固定槽位（key "_next"）。
         pending = self.hass.data[DOMAIN].setdefault("pending_discover", {})
-        pending[flow["flow_id"]] = {
+        pending["_next"] = {
             "creds": creds,
             CONF_COMPANY: company_code,
             CONF_TRACKING_NUMBER: number,
             CONF_REMARK: "",
             CONF_SOURCE: SOURCE_CAINIAO,
         }
-        result = await self.hass.config_entries.flow.async_configure(flow["flow_id"], {})
-        if result["type"] == "create_entry":
+        result = await self.hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": "discover"}
+        )
+        if isinstance(result, dict) and result.get("type") == "form":
+            result = await self.hass.config_entries.flow.async_configure(
+                result["flow_id"], {}
+            )
+        if isinstance(result, dict) and result.get("type") == "create_entry":
             _LOGGER.info("菜鸟自动发现新增运单 %s（%s）", number, company_code)
             return True
         return False
+
+
+def _is_signed(parcel) -> bool:
+    """菜鸟包裹是否已签收（状态码 SIGN 或文案含已签收）。"""
+    code = (getattr(parcel, "status_code", "") or "").strip().upper()
+    text = getattr(parcel, "status_text", "") or ""
+    return code in ("SIGN", "SIGNED") or "已签收" in text
 
 
 def _match_company(cainiao_name: str) -> str | None:
@@ -261,6 +278,15 @@ def _match_company(cainiao_name: str) -> str | None:
     if not cainiao_name:
         return None
     name = cainiao_name.strip().upper()
+    # 菜鸟 partnerName/partnerCode 与快递鸟编码不一致的别名
+    alias = {
+        "京东快递": "JD",
+        "JDLEX": "JD",
+        "菜鸟速递": "CNPE",
+        "ZMKM": "CNPE",
+    }
+    if name in alias:
+        return alias[name]
     # 快递鸟编码直接命中（菜鸟有时返回 ZTO/SF 等编码）
     if name in EXPRESS_COMPANIES:
         return name
@@ -326,19 +352,23 @@ def _register_services(hass: HomeAssistant) -> None:
                 unknown.append(num)
                 continue
 
-            flow = await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": "discover"}
-            )
+            # 同 _create_parcel_entry：pending 先放 "_next"，async_init 会立即执行 discover 步骤
             pending = hass.data[DOMAIN].setdefault("pending_discover", {})
-            pending[flow["flow_id"]] = {
+            pending["_next"] = {
                 "creds": creds,
                 CONF_COMPANY: company,
                 CONF_TRACKING_NUMBER: num,
                 CONF_REMARK: remark,
                 CONF_SOURCE: SOURCE_NOTIFICATION,
             }
-            result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
-            if result["type"] == "create_entry":
+            result = await hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": "discover"}
+            )
+            if isinstance(result, dict) and result.get("type") == "form":
+                result = await hass.config_entries.flow.async_configure(
+                    result["flow_id"], {}
+                )
+            if isinstance(result, dict) and result.get("type") == "create_entry":
                 created.append(f"{EXPRESS_COMPANIES.get(company, company)} {num}")
                 existing.add(num)
 
@@ -450,7 +480,7 @@ def _ensure_lovelace_resource(hass: HomeAssistant) -> None:
             return
         existing = [r["url"] for r in resources.async_items() if isinstance(r, dict)]
         if CARD_URL not in existing:
-            hass.async_create_task(resources.async_create_item({"url": CARD_URL, "type": "module"}))
+            hass.async_create_task(resources.async_create_item({"url": CARD_URL, "res_type": "module"}))
             _LOGGER.info("已自动注册 Lovelace 资源: %s", CARD_URL)
 
     try:

@@ -3,7 +3,7 @@
  *
  * 用法：
  *   type: custom:logistics-card
- *   entity: sensor.zhongtong_yt1234567890
+ *   entity: sensor.zhongtong_yt_demo
  *   title: ""          # 可选，覆盖默认标题
  *   show_timeline: true  # 可选，显示轨迹时间线
  *   max_timeline: 8    # 可选，时间线最多显示条数
