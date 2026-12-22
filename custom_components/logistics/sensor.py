@@ -15,6 +15,10 @@ from .const import (
     CONF_COMPANY,
     CONF_REMARK,
     CONF_TRACKING_NUMBER,
+    COOKIE_STATE_DISABLED,
+    COOKIE_STATE_ERROR,
+    COOKIE_STATE_INVALID,
+    COOKIE_STATE_VALID,
     DOMAIN,
     EXPRESS_COMPANIES,
     EXPRESS_STATUS,
@@ -28,7 +32,10 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([LogisticsSensor(coordinator, entry)])
+    if not entry.data.get(CONF_TRACKING_NUMBER):
+        async_add_entities([DiscoveryStatusSensor(coordinator, entry)])
+    else:
+        async_add_entities([LogisticsSensor(coordinator, entry)])
 
 
 class LogisticsSensor(CoordinatorEntity, SensorEntity):
@@ -80,4 +87,55 @@ class LogisticsSensor(CoordinatorEntity, SensorEntity):
                 for item in trace
             ],
             "last_update": getattr(self.coordinator, "last_update_success_time", None),
+        }
+
+
+class DiscoveryStatusSensor(CoordinatorEntity, SensorEntity):
+    """发现状态 sensor：显示菜鸟 cookie 状态与自动发现统计（挂在设置条目下）。"""
+
+    _attr_icon = "mdi:radar"
+
+    _STATE_ICON = {
+        COOKIE_STATE_VALID: "mdi:check-circle",
+        COOKIE_STATE_INVALID: "mdi:alert-circle",
+        COOKIE_STATE_ERROR: "mdi:alert",
+        COOKIE_STATE_DISABLED: "mdi:pause-circle",
+    }
+
+    def __init__(self, coordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._entry = entry
+        self._attr_unique_id = f"{entry.entry_id}_discovery"
+        self._attr_name = "发现状态"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name="HA Watcher 设置",
+            manufacturer="HA Watcher",
+            model="自动发现服务",
+        )
+
+    @property
+    def native_value(self) -> str:
+        return (self.coordinator.data or {}).get("cookie_state", "not_configured")
+
+    @property
+    def icon(self) -> str:
+        state = self.native_value
+        if state == COOKIE_STATE_VALID:
+            return self._STATE_ICON[COOKIE_STATE_VALID]
+        if state in (COOKIE_STATE_INVALID, COOKIE_STATE_ERROR):
+            return self._STATE_ICON[state]
+        return self._attr_icon
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        state = data.get("cookie_state")
+        return {
+            "enabled": data.get("enabled", True),
+            "cookie_state": state,
+            "cookie_ok": state == COOKIE_STATE_VALID,
+            "last_run": data.get("last_run"),
+            "created_last_run": data.get("created_last_run", 0),
+            "discovered_total": data.get("discovered_total", 0),
         }

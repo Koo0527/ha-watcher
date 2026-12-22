@@ -11,20 +11,42 @@
       },
       "track": {
         "title": "Add tracking number",
-        "description": "Each config entry tracks one parcel",
         "data": {
           "company": "Courier company",
           "tracking_number": "Tracking number",
           "remark": "Remark (optional, used as entity name)"
         }
+      },
+      "cainiao": {
+        "title": "Cainiao auto-discovery",
+        "description": "Paste a valid logged-in Cainiao cookie. New parcels will be discovered daily; you will be notified when the cookie expires",
+        "data": {
+          "cainiao_cookie": "Cainiao cookie"
+        }
       }
     },
     "error": {
       "auth_failed": "Invalid credentials, check EBusinessID and API key",
-      "query_failed": "Query failed, check the tracking number and courier company"
+      "query_failed": "Query failed, check the tracking number and courier company",
+      "cookie_invalid": "Cookie session invalid, copy the full logged-in cookie again",
+      "cainiao_error": "Cainiao API call failed, retry later or check the cookie",
+      "not_ready": "Cainiao auto-discovery is not enabled yet (waiting for API parameters)"
     },
     "abort": {
-      "already_configured": "This tracking number is already configured"
+      "already_configured": "This tracking number is already configured",
+      "cainiao_configured": "Cainiao auto-discovery saved and active"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "HA Watcher options",
+        "data": {
+          "auto_remove_days": "Days to keep signed parcels (auto-delete after)",
+          "cainiao_enabled": "Enable Cainiao auto-discovery",
+          "cainiao_cookie": "Update Cainiao cookie (leave empty to keep current)"
+        }
+      }
     }
   },
   "services": {

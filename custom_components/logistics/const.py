@@ -19,6 +19,19 @@ CONF_AUTO_REMOVE_DAYS = "auto_remove_days"  # 签收后 N 天自动删除
 SERVICE_DISCOVER = "discover_numbers"  # 从文本发现运单服务名
 DEFAULT_AUTO_REMOVE_DAYS = 7           # 签收后保留天数，超过后自动删除条目
 
+# 菜鸟自动发现
+CONF_CAINIAO_COOKIE = "cainiao_cookie"
+CONF_CAINIAO_ENABLED = "cainiao_enabled"
+# 骨架阶段为 False：配置流隐藏菜鸟入口、运行时跳过发现。
+# 提供 cookie/抓包样本补全 cainiao.py 后改为 True 即整链启用。
+CAINIAO_READY = False
+
+COOKIE_STATE_NOT_CONFIGURED = "not_configured"
+COOKIE_STATE_DISABLED = "disabled"
+COOKIE_STATE_VALID = "valid"
+COOKIE_STATE_INVALID = "invalid"
+COOKIE_STATE_ERROR = "error"
+
 QUERY_URL = "https://api.kdniao.com/Ebusiness/EbusinessOrderHandle.aspx"
 REQUEST_TYPE = "1002"  # 即时查询接口指令
 

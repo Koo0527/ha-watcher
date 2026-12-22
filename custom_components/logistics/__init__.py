@@ -13,20 +13,28 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import KuaidiNiaoClient, KuaidiNiaoError
+from .cainiao import CainiaoClient, CainiaoCookieError, CainiaoError
 from .const import (
+    CAINIAO_READY,
     CONF_API_KEY,
     CONF_AUTO_REMOVE_DAYS,
+    CONF_CAINIAO_COOKIE,
+    CONF_CAINIAO_ENABLED,
     CONF_COMPANY,
     CONF_EBUSINESS_ID,
     CONF_REMARK,
     CONF_SIGNED_AT,
     CONF_TRACKING_NUMBER,
+    COOKIE_STATE_DISABLED,
+    COOKIE_STATE_ERROR,
+    COOKIE_STATE_INVALID,
+    COOKIE_STATE_NOT_CONFIGURED,
+    COOKIE_STATE_VALID,
     DEFAULT_AUTO_REMOVE_DAYS,
     DEFAULT_POLL_TIMES,
     DOMAIN,
-    PLATFORMS,
-    SERVICE_DISCOVER,
     EXPRESS_COMPANIES,
+    SERVICE_DISCOVER,
 )
 from .discovery import extract_numbers
 
@@ -40,22 +48,37 @@ DISCOVER_SCHEMA = vol.Schema(
 )
 
 
+def _settings_entry(hass: HomeAssistant):
+    """全局设置条目（无运单号、含授权信息）。"""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if not entry.data.get(CONF_TRACKING_NUMBER) and entry.data.get(CONF_EBUSINESS_ID):
+            return entry
+    return None
+
+
+def _auto_remove_days(hass: HomeAssistant) -> int:
+    """签收保留天数：优先取全局设置条目的选项。"""
+    settings = _settings_entry(hass)
+    if settings is not None:
+        return settings.options.get(CONF_AUTO_REMOVE_DAYS, DEFAULT_AUTO_REMOVE_DAYS)
+    return DEFAULT_AUTO_REMOVE_DAYS
+
+
 class LogisticsCoordinator(DataUpdateCoordinator[dict | None]):
-    """按运单查询快递鸟，每日定时刷新（上午两次、下午两次）。"""
+    """按运单查询快递鸟，每日定时刷新。"""
 
     def __init__(self, hass: HomeAssistant, client: KuaidiNiaoClient, entry: ConfigEntry) -> None:
         super().__init__(
             hass,
             _LOGGER,
-            name=f"logistics_{entry.data['tracking_number']}",
-            update_interval=None,  # 禁用均匀轮询，改用每日定时刷新
+            name=f"ha_watcher_{entry.data[CONF_TRACKING_NUMBER]}",
+            update_interval=None,
         )
         self.client = client
         self.entry = entry
         self._time_unsubs = []
 
     def schedule_daily_refresh(self) -> None:
-        """在 DEFAULT_POLL_TIMES 指定的时刻各触发一次刷新。"""
         for hour, minute in DEFAULT_POLL_TIMES:
             self._time_unsubs.append(
                 async_track_time_change(
@@ -67,7 +90,6 @@ class LogisticsCoordinator(DataUpdateCoordinator[dict | None]):
         await self.async_refresh()
 
     async def async_shutdown(self) -> None:
-        """取消定时器。"""
         while self._time_unsubs:
             self._time_unsubs.pop()()
 
@@ -80,7 +102,6 @@ class LogisticsCoordinator(DataUpdateCoordinator[dict | None]):
         except KuaidiNiaoError as err:
             raise UpdateFailed(str(err)) from err
 
-        # 首次发现签收时记录时间，供自动清理判断
         if result.get("state") == "3" and not self.entry.data.get(CONF_SIGNED_AT):
             self.hass.async_create_task(self._mark_signed())
         return result
@@ -93,12 +114,105 @@ class LogisticsCoordinator(DataUpdateCoordinator[dict | None]):
         _LOGGER.info(
             "运单 %s 已签收，将于签收 %s 天后自动清理",
             self.entry.data[CONF_TRACKING_NUMBER],
-            self.entry.options.get(CONF_AUTO_REMOVE_DAYS, DEFAULT_AUTO_REMOVE_DAYS),
+            _auto_remove_days(self.hass),
         )
 
 
+class DiscoveryCoordinator(DataUpdateCoordinator[dict]):
+    """全局发现协调器：菜鸟拉列表 → 自动建档。挂在设置条目下。"""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        super().__init__(hass, _LOGGER, name="ha_watcher_discovery", update_interval=None)
+        self.entry = entry
+        self._time_unsubs = []
+        self.discovered_total = 0
+        self._last_notified_state: str | None = None
+        self._client = None
+        cookie = entry.data.get(CONF_CAINIAO_COOKIE)
+        if cookie:
+            self._client = CainiaoClient(async_get_clientsession(hass), cookie)
+
+    def schedule_daily(self) -> None:
+        for hour, minute in DEFAULT_POLL_TIMES:
+            self._time_unsubs.append(
+                async_track_time_change(
+                    self.hass, self._scheduled_refresh, hour=hour, minute=minute, second=0
+                )
+            )
+
+    async def _scheduled_refresh(self, now) -> None:
+        await self.async_refresh()
+
+    async def async_shutdown(self) -> None:
+        while self._time_unsubs:
+            self._time_unsubs.pop()()
+
+    def _status(self, created: int = 0) -> dict:
+        return {
+            "cookie_state": getattr(self, "cookie_state", COOKIE_STATE_NOT_CONFIGURED),
+            "last_run": dt_util.utcnow().isoformat(),
+            "created_last_run": created,
+            "discovered_total": self.discovered_total,
+            "enabled": self.entry.options.get(CONF_CAINIAO_ENABLED, True),
+        }
+
+    def _notify_state_change(self, state: str, message: str) -> None:
+        """cookie 状态变化时只提醒一次，避免每个定时点重复推送。"""
+        if self._last_notified_state != state:
+            self._last_notified_state = state
+            hass = self.hass
+            hass.components.persistent_notification.async_create(
+                message, title="HA Watcher（菜鸟自动发现）"
+            )
+
+    async def _async_update_data(self) -> dict:
+        if not CAINIAO_READY:
+            self.cookie_state = COOKIE_STATE_NOT_CONFIGURED
+            return self._status()
+
+        if not self.entry.options.get(CONF_CAINIAO_ENABLED, True):
+            self.cookie_state = COOKIE_STATE_DISABLED
+            return self._status()
+
+        if self._client is None:
+            self.cookie_state = COOKIE_STATE_NOT_CONFIGURED
+            return self._status()
+
+        try:
+            parcels = await self._client.async_list_parcels()
+        except CainiaoCookieError:
+            self.cookie_state = COOKIE_STATE_INVALID
+            self._notify_state_change(
+                COOKIE_STATE_INVALID,
+                "菜鸟 cookie 已失效，请到「HA Watcher 设置」条目的选项里粘贴新 cookie。",
+            )
+            return self._status()
+        except CainiaoError as err:
+            self.cookie_state = COOKIE_STATE_ERROR
+            self._notify_state_change(COOKIE_STATE_ERROR, f"菜鸟接口调用失败：{err}")
+            return self._status()
+
+        self.cookie_state = COOKIE_STATE_VALID
+        created = 0
+        for parcel in parcels:
+            if await self._create_parcel_entry(parcel):
+                created += 1
+        self.discovered_total += created
+        if created:
+            _LOGGER.info("菜鸟自动发现新增 %s 个运单", created)
+        return self._status(created)
+
+    async def _create_parcel_entry(self, parcel) -> bool:
+        """按菜鸟运单自动建档。真实字段映射待 cainiao.py 补全后启用。"""
+        # TODO(接口就绪后启用)：
+        #   1. parcel.company 菜鸟公司名 → ShipperCode 映射；缺失时回退快递鸟 2002 识别
+        #   2. 查重（unique_id / tracking_number）
+        #   3. flow.async_init(context={"source": "discover"}) + pending_discover 建档
+        _LOGGER.debug("发现运单 %s（建档逻辑待接口就绪）", getattr(parcel, "number", "?"))
+        return False
+
+
 def _find_creds(hass: HomeAssistant) -> dict[str, str] | None:
-    """从已有条目中找到快递鸟授权信息。"""
     for entry in hass.config_entries.async_entries(DOMAIN):
         if entry.data.get(CONF_EBUSINESS_ID) and entry.data.get(CONF_API_KEY):
             return {
@@ -109,9 +223,7 @@ def _find_creds(hass: HomeAssistant) -> dict[str, str] | None:
 
 
 def _notify(hass: HomeAssistant, message: str) -> None:
-    hass.components.persistent_notification.async_create(
-        message, title="物流跟踪（自动发现）"
-    )
+    hass.components.persistent_notification.async_create(message, title="HA Watcher（自动发现）")
 
 
 def _register_services(hass: HomeAssistant) -> None:
@@ -176,10 +288,7 @@ def _register_services(hass: HomeAssistant) -> None:
         if skipped:
             lines.append("↩️ 已存在，跳过：" + "、".join(skipped))
         if unknown:
-            lines.append(
-                "❓ 无法识别快递公司：" + "、".join(unknown)
-                + "（可能是非快递单号，或识别接口未覆盖）"
-            )
+            lines.append("❓ 无法识别快递公司：" + "、".join(unknown))
         _notify(hass, "\n".join(lines))
 
     hass.services.async_register(
@@ -194,11 +303,11 @@ def _schedule_cleanup(hass: HomeAssistant) -> None:
         return
 
     async def _cleanup(now) -> None:
+        days = _auto_remove_days(hass)
         for entry in list(hass.config_entries.async_entries(DOMAIN)):
             signed_at = entry.data.get(CONF_SIGNED_AT)
             if not signed_at:
                 continue
-            days = entry.options.get(CONF_AUTO_REMOVE_DAYS, DEFAULT_AUTO_REMOVE_DAYS)
             signed_dt = dt_util.parse_datetime(signed_at)
             if signed_dt is None:
                 continue
@@ -230,8 +339,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})
 
     if not entry.data.get(CONF_TRACKING_NUMBER):
-        # 仅授权条目：只提供凭据，不生成传感器
-        hass.data[DOMAIN][entry.entry_id] = None
+        # 全局设置条目：承载发现协调器与状态 sensor
+        coordinator = DiscoveryCoordinator(hass, entry)
+        await coordinator.async_config_entry_first_refresh()
+        coordinator.schedule_daily()
+        hass.data[DOMAIN][entry.entry_id] = coordinator
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         _ensure_lovelace_resource(hass)
         return True
 
@@ -254,7 +367,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = hass.data[DOMAIN].get(entry.entry_id)
     if coordinator is None:
-        # 仅授权条目
         hass.data[DOMAIN].pop(entry.entry_id, None)
         return True
 

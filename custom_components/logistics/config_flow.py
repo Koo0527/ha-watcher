@@ -1,4 +1,4 @@
-"""Config flow to add logistics tracking entries."""
+"""Config flow for HA Watcher."""
 
 from __future__ import annotations
 
@@ -10,13 +10,18 @@ from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import KuaidiNiaoAuthError, KuaidiNiaoClient, KuaidiNiaoQueryError
+from .cainiao import CainiaoClient, CainiaoCookieError, CainiaoError
 from .const import (
+    CAINIAO_READY,
     CONF_API_KEY,
+    CONF_AUTO_REMOVE_DAYS,
+    CONF_CAINIAO_COOKIE,
+    CONF_CAINIAO_ENABLED,
     CONF_COMPANY,
     CONF_EBUSINESS_ID,
-    CONF_ONLY_SAVE_AUTH,
     CONF_REMARK,
     CONF_TRACKING_NUMBER,
+    DEFAULT_AUTO_REMOVE_DAYS,
     DOMAIN,
     EXPRESS_COMPANIES,
 )
@@ -30,13 +35,20 @@ def _track_schema() -> vol.Schema:
             ),
             vol.Required(CONF_TRACKING_NUMBER): str,
             vol.Optional(CONF_REMARK, default=""): str,
-            vol.Optional(CONF_ONLY_SAVE_AUTH, default=False): bool,
         }
     )
 
 
+def _settings_entry(hass, ref):
+    """找到全局设置条目（无运单号、含授权信息的条目）。"""
+    for entry in hass.config_entries.async_entries(ref):
+        if not entry.data.get(CONF_TRACKING_NUMBER) and entry.data.get(CONF_EBUSINESS_ID):
+            return entry
+    return None
+
+
 class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """处理物流集成配置流。"""
+    """处理 HA Watcher 配置流。"""
 
     VERSION = 1
 
@@ -44,7 +56,6 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._creds: dict[str, str] = {}
 
     def _existing_creds(self) -> dict[str, str] | None:
-        """复用已有条目里的授权信息，后续运单不必重复填写。"""
         for entry in self.hass.config_entries.async_entries(DOMAIN):
             if entry.data.get(CONF_EBUSINESS_ID) and entry.data.get(CONF_API_KEY):
                 return {
@@ -54,11 +65,11 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return None
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        """第一步：授权信息（已有条目则跳过）或直接进入运单表单。"""
+        """第一步：快递鸟授权（已有则复用），通过后进入功能菜单。"""
         creds = self._existing_creds()
         if creds is not None:
             self._creds = creds
-            return await self.async_step_track()
+            return await self._show_menu()
 
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -71,7 +82,7 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._creds[CONF_EBUSINESS_ID],
                 self._creds[CONF_API_KEY],
             )
-            # 快递鸟校验签名在先：探测请求若未抛授权错误，说明凭据有效
+            # 快递鸟校验签名在先：探测请求未抛授权错误即凭据有效
             try:
                 await client.async_query("ZTO", "00000000000000")
             except KuaidiNiaoAuthError:
@@ -79,7 +90,7 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except KuaidiNiaoQueryError:
                 errors["base"] = "query_failed"
             else:
-                return await self.async_step_track()
+                return await self._show_menu()
 
             return self.async_show_form(
                 step_id="user",
@@ -102,26 +113,14 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
         )
 
+    async def _show_menu(self) -> FlowResult:
+        menu = ["track", "cainiao", "save_auth"] if CAINIAO_READY else ["track", "save_auth"]
+        return self.async_show_menu(step_id="menu", menu_options=menu)
+
     async def async_step_track(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        """第二步：添加运单（或仅保存授权信息）。"""
+        """手动添加运单。"""
         errors: dict[str, str] = {}
         if user_input is not None:
-            creds = self._creds
-
-            # 勾选"仅保存授权信息"：创建凭据条目，供自动发现复用
-            if user_input.get(CONF_ONLY_SAVE_AUTH):
-                await self.async_set_unique_id(f"creds_{creds[CONF_EBUSINESS_ID]}")
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(
-                    title="快递鸟授权信息",
-                    data={
-                        **creds,
-                        CONF_COMPANY: user_input[CONF_COMPANY],
-                        CONF_TRACKING_NUMBER: "",
-                        CONF_REMARK: "",
-                    },
-                )
-
             company = user_input[CONF_COMPANY]
             number = user_input[CONF_TRACKING_NUMBER].strip()
 
@@ -138,7 +137,6 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._creds[CONF_API_KEY],
             )
             try:
-                # "暂无轨迹"返回空结果不抛异常，可正常创建条目
                 await client.async_query(company, number)
             except KuaidiNiaoAuthError:
                 errors["base"] = "auth_failed"
@@ -160,20 +158,97 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_discover(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        """自动发现建档：由 discover_numbers 服务触发，数据来自 pending_discover。"""
-        pending = (self.hass.data[DOMAIN].get("pending_discover", {}) or {}).pop(
-            self.flow_id, None
-        ) or {}
-
-        company = pending.get(CONF_COMPANY)
-        number = pending.get(CONF_TRACKING_NUMBER)
-        creds = pending.get("creds", {})
-        remark = pending.get(CONF_REMARK, "")
-
-        await self.async_set_unique_id(f"{company}_{number}")
+    async def async_step_save_auth(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """仅保存授权信息（菜单完成项），运单交给自动发现。"""
+        await self.async_set_unique_id(f"creds_{self._creds[CONF_EBUSINESS_ID]}")
         self._abort_if_unique_id_configured()
         return self.async_create_entry(
-            title=remark or f"{EXPRESS_COMPANIES.get(company, company)} {number}",
-            data={**creds, CONF_COMPANY: company, CONF_TRACKING_NUMBER: number, CONF_REMARK: remark},
+            title="HA Watcher 设置",
+            data={
+                **self._creds,
+                CONF_COMPANY: "",
+                CONF_TRACKING_NUMBER: "",
+                CONF_REMARK: "",
+            },
         )
+
+    async def async_step_cainiao(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """配置菜鸟自动发现：粘贴 cookie 并立即测试拉取。"""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if not CAINIAO_READY:
+                errors["base"] = "not_ready"
+            else:
+                client = CainiaoClient(
+                    async_get_clientsession(self.hass),
+                    user_input[CONF_CAINIAO_COOKIE],
+                )
+                try:
+                    await client.async_list_parcels()
+                except CainiaoCookieError:
+                    errors["base"] = "cookie_invalid"
+                except CainiaoError:
+                    errors["base"] = "cainiao_error"
+                else:
+                    data = {
+                        **self._creds,
+                        CONF_COMPANY: "",
+                        CONF_TRACKING_NUMBER: "",
+                        CONF_REMARK: "",
+                        CONF_CAINIAO_COOKIE: user_input[CONF_CAINIAO_COOKIE].strip(),
+                        CONF_CAINIAO_ENABLED: True,
+                    }
+                    settings = _settings_entry(self.hass, DOMAIN)
+                    if settings is not None:
+                        self.hass.config_entries.async_update_entry(settings, data=data)
+                        return self.async_abort(reason="cainiao_configured")
+                    await self.async_set_unique_id(
+                        f"creds_{self._creds[CONF_EBUSINESS_ID]}"
+                    )
+                    self._abort_if_unique_id_configured()
+                    return self.async_create_entry(title="HA Watcher 设置", data=data)
+
+        return self.async_show_form(
+            step_id="cainiao",
+            data_schema=vol.Schema(
+                {vol.Required(CONF_CAINIAO_COOKIE): str}
+            ),
+            errors=errors,
+        )
+
+    @staticmethod
+    def async_get_options_flow(config_entry: config_entries.ConfigEntry):
+        return LogisticsOptionsFlow(config_entry)
+
+
+class LogisticsOptionsFlow(config_entries.OptionsFlow):
+    """设置条目选项：签收保留天数 + 菜鸟发现开关/更新 cookie。"""
+
+    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
+        self.entry = config_entry
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        if user_input is not None:
+            # 未填写新 cookie 时保留旧值
+            if (
+                CONF_CAINIAO_COOKIE in user_input
+                and not user_input[CONF_CAINIAO_COOKIE]
+            ):
+                user_input.pop(CONF_CAINIAO_COOKIE)
+            return self.async_create_entry(title="", data=user_input)
+
+        is_settings = not self.entry.data.get(CONF_TRACKING_NUMBER)
+        schema: dict[Any, Any] = {
+            vol.Required(
+                CONF_AUTO_REMOVE_DAYS,
+                default=self.entry.options.get(CONF_AUTO_REMOVE_DAYS, DEFAULT_AUTO_REMOVE_DAYS),
+            ): vol.All(vol.Coerce(int), vol.Range(min=1, max=60)),
+        }
+        if is_settings and CAINIAO_READY:
+            schema[vol.Required(
+                CONF_CAINIAO_ENABLED,
+                default=self.entry.options.get(CONF_CAINIAO_ENABLED, True),
+            )] = bool
+            schema[vol.Optional(CONF_CAINIAO_COOKIE, default="")] = str
+
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))
