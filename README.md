@@ -130,15 +130,16 @@ automation:
 
 运单签收后保留 **7 天**（每天 20:00 检查一次），随后自动删除对应条目和 sensor，历史轨迹也随之移除。想调整保留天数，修改 [const.py](custom_components/logistics/const.py) 中的 `DEFAULT_AUTO_REMOVE_DAYS`。
 
-## 菜鸟自动发现（v1.2.0，接口接入中）
+## 菜鸟自动发现（v1.3.0 正式启用）
 
-在快递鸟发现之外，新增**菜鸟裹裹 Cookie 自动发现**：粘贴已登录的菜鸟 Cookie 后，每天定时拉取名下运单（绑定手机号近 3 个月收发的包裹）并自动建档，Cookie 失效时推送提醒。设计为"发现源"：
+通过**淘宝 H5 MTOP 网关**（`h5api.m.taobao.com`，协议经 GuoTrace/ParcelHelper 确认）拉取名下运单并自动建档，轨迹查询仍走快递鸟官方接口：
 
-- 菜鸟只负责**发现**新运单，轨迹查询仍走快递鸟官方接口，Cookie 失效不影响已有运单跟踪
-- 「设置」条目下有**发现状态** sensor：`valid`（正常）/ `invalid`（Cookie 失效）/ `disabled`（已关闭）/ `error`
-- 选项里可开关发现、更新 Cookie、调整签收保留天数（默认 7 天）
+1. 在手机或电脑浏览器登录 `h5.m.taobao.com/mlapp/olist.html`（淘宝/菜鸟包裹页）
+2. 复制该域的完整 Cookie（必须含 `unb`、`_m_h5_tk` 等字段；支持 EditThisCookie JSON 数组或原始 Cookie 头两种格式）
+3. 添加集成 → 菜单选「菜鸟发现」→ 粘贴 Cookie → 测试通过即启用
+4. Cookie 失效时「发现状态」sensor 变为 `invalid` 并推送提醒，到设置条目选项里粘贴新 Cookie 即可
 
-> 当前为骨架版本（接口参数待抓包确认后启用），配置流中菜鸟入口暂未显示，不影响既有功能。
+每天 4 个定时时刻拉取绑定账号近 3 个月的包裹，自动建档（承运商自动映射快递鸟编码，缺失时回退单号识别），与通知发现互为兜底。Cookie 只存 HA 本地，日志不回显。
 
 ## 配套自动化（可选）
 

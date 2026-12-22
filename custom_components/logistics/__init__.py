@@ -36,6 +36,7 @@ from .const import (
     DOMAIN,
     EXPRESS_COMPANIES,
     SERVICE_DISCOVER,
+    SOURCE_CAINIAO,
     SOURCE_NOTIFICATION,
 )
 from .discovery import extract_numbers
@@ -130,7 +131,7 @@ class DiscoveryCoordinator(DataUpdateCoordinator[dict]):
         self.discovered_total = 0
         self._last_notified_state: str | None = None
         self._client = None
-        cookie = entry.data.get(CONF_CAINIAO_COOKIE)
+        cookie = entry.options.get(CONF_CAINIAO_COOKIE) or entry.data.get(CONF_CAINIAO_COOKIE)
         if cookie:
             self._client = CainiaoClient(async_get_clientsession(hass), cookie)
 
@@ -205,13 +206,69 @@ class DiscoveryCoordinator(DataUpdateCoordinator[dict]):
         return self._status(created)
 
     async def _create_parcel_entry(self, parcel) -> bool:
-        """按菜鸟运单自动建档。真实字段映射待 cainiao.py 补全后启用。"""
-        # TODO(接口就绪后启用)：
-        #   1. parcel.company 菜鸟公司名 → ShipperCode 映射；缺失时回退快递鸟 2002 识别
-        #   2. 查重（unique_id / tracking_number）
-        #   3. flow.async_init(context={"source": "discover"}) + pending_discover 建档
-        _LOGGER.debug("发现运单 %s（建档逻辑待接口就绪）", getattr(parcel, "number", "?"))
+        """按菜鸟运单自动建档：公司名映射 ShipperCode，缺失时回退快递鸟识别。"""
+        number = getattr(parcel, "number", "")
+        if not number:
+            return False
+
+        existing = {
+            e.data.get(CONF_TRACKING_NUMBER)
+            for e in self.hass.config_entries.async_entries(DOMAIN)
+        }
+        if number in existing:
+            return False
+
+        creds = _find_creds(self.hass)
+        if creds is None:
+            return False
+
+        company_code = _match_company(getattr(parcel, "company", ""))
+        if not company_code:
+            client = KuaidiNiaoClient(
+                async_get_clientsession(self.hass),
+                creds[CONF_EBUSINESS_ID],
+                creds[CONF_API_KEY],
+            )
+            try:
+                company_code = await client.async_recognize(number)
+            except KuaidiNiaoError as err:
+                _LOGGER.warning("识别单号 %s 失败: %s", number, err)
+                return False
+        if not company_code:
+            _LOGGER.info("菜鸟运单 %s 无法确定快递公司，跳过", number)
+            return False
+
+        flow = await self.hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": "discover"}
+        )
+        pending = self.hass.data[DOMAIN].setdefault("pending_discover", {})
+        pending[flow["flow_id"]] = {
+            "creds": creds,
+            CONF_COMPANY: company_code,
+            CONF_TRACKING_NUMBER: number,
+            CONF_REMARK: "",
+            CONF_SOURCE: SOURCE_CAINIAO,
+        }
+        result = await self.hass.config_entries.flow.async_configure(flow["flow_id"], {})
+        if result["type"] == "create_entry":
+            _LOGGER.info("菜鸟自动发现新增运单 %s（%s）", number, company_code)
+            return True
         return False
+
+
+def _match_company(cainiao_name: str) -> str | None:
+    """菜鸟承运商名称/编码 → 快递鸟 ShipperCode。"""
+    if not cainiao_name:
+        return None
+    name = cainiao_name.strip().upper()
+    # 快递鸟编码直接命中（菜鸟有时返回 ZTO/SF 等编码）
+    if name in EXPRESS_COMPANIES:
+        return name
+    # 中文名匹配（"中通快递"↔"中通"等包含关系）
+    for code, cn_name in EXPRESS_COMPANIES.items():
+        if cn_name in cainiao_name or cainiao_name in cn_name:
+            return code
+    return None
 
 
 def _find_creds(hass: HomeAssistant) -> dict[str, str] | None:

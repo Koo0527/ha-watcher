@@ -19,16 +19,15 @@ CONF_AUTO_REMOVE_DAYS = "auto_remove_days"  # 签收后 N 天自动删除
 SERVICE_DISCOVER = "discover_numbers"  # 从文本发现运单服务名
 DEFAULT_AUTO_REMOVE_DAYS = 7           # 签收后保留天数，超过后自动删除条目
 
-# 菜鸟自动发现
+# 菜鸟自动发现（v1.3.0 起启用，协议经 GuoTrace/ParcelHelper 确认）
 CONF_CAINIAO_COOKIE = "cainiao_cookie"
 CONF_CAINIAO_ENABLED = "cainiao_enabled"
-# 菜鸟 App 包裹列表走 ACCS 加密长连接，HTTP 抓包无法获取（已实测确认），
-# 骨架保留但默认关闭；若未来拿到可用接口参数再置 True。
-CAINIAO_READY = False
+CAINIAO_READY = True
 
 # 运单来源标签
 CONF_SOURCE = "source"
 SOURCE_NOTIFICATION = "notification"  # 通知/短信自动发现
+SOURCE_CAINIAO = "cainiao"            # 菜鸟列表自动发现
 SOURCE_MANUAL = "manual"              # 配置流手动添加
 
 COOKIE_STATE_NOT_CONFIGURED = "not_configured"
