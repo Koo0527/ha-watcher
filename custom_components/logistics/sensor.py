@@ -78,6 +78,7 @@ class LogisticsSensor(CoordinatorEntity, SensorEntity):
             "company": self._entry.data[CONF_COMPANY],
             "company_name": EXPRESS_COMPANIES.get(self._entry.data[CONF_COMPANY]),
             "tracking_number": self._entry.data[CONF_TRACKING_NUMBER],
+            "source": self._entry.data.get("source", "manual"),
             "status_code": data.get("state"),
             "is_signed": data.get("ischeck") is True,
             "latest_message": latest.get("message") if latest else None,

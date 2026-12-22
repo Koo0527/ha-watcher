@@ -23,6 +23,7 @@ from .const import (
     CONF_COMPANY,
     CONF_EBUSINESS_ID,
     CONF_REMARK,
+    CONF_SOURCE,
     CONF_SIGNED_AT,
     CONF_TRACKING_NUMBER,
     COOKIE_STATE_DISABLED,
@@ -35,6 +36,7 @@ from .const import (
     DOMAIN,
     EXPRESS_COMPANIES,
     SERVICE_DISCOVER,
+    SOURCE_NOTIFICATION,
 )
 from .discovery import extract_numbers
 
@@ -276,6 +278,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 CONF_COMPANY: company,
                 CONF_TRACKING_NUMBER: num,
                 CONF_REMARK: remark,
+                CONF_SOURCE: SOURCE_NOTIFICATION,
             }
             result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
             if result["type"] == "create_entry":

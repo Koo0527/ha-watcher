@@ -22,9 +22,14 @@ DEFAULT_AUTO_REMOVE_DAYS = 7           # 签收后保留天数，超过后自动
 # 菜鸟自动发现
 CONF_CAINIAO_COOKIE = "cainiao_cookie"
 CONF_CAINIAO_ENABLED = "cainiao_enabled"
-# 骨架阶段为 False：配置流隐藏菜鸟入口、运行时跳过发现。
-# 提供 cookie/抓包样本补全 cainiao.py 后改为 True 即整链启用。
+# 菜鸟 App 包裹列表走 ACCS 加密长连接，HTTP 抓包无法获取（已实测确认），
+# 骨架保留但默认关闭；若未来拿到可用接口参数再置 True。
 CAINIAO_READY = False
+
+# 运单来源标签
+CONF_SOURCE = "source"
+SOURCE_NOTIFICATION = "notification"  # 通知/短信自动发现
+SOURCE_MANUAL = "manual"              # 配置流手动添加
 
 COOKIE_STATE_NOT_CONFIGURED = "not_configured"
 COOKIE_STATE_DISABLED = "disabled"

@@ -20,10 +20,12 @@ from .const import (
     CONF_COMPANY,
     CONF_EBUSINESS_ID,
     CONF_REMARK,
+    CONF_SOURCE,
     CONF_TRACKING_NUMBER,
     DEFAULT_AUTO_REMOVE_DAYS,
     DOMAIN,
     EXPRESS_COMPANIES,
+    SOURCE_MANUAL,
 )
 
 
@@ -149,7 +151,12 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(
                     title=user_input.get(CONF_REMARK)
                     or f"{EXPRESS_COMPANIES.get(company, company)} {number}",
-                    data={**self._creds, **user_input, CONF_TRACKING_NUMBER: number},
+                    data={
+                        **self._creds,
+                        **user_input,
+                        CONF_TRACKING_NUMBER: number,
+                        CONF_SOURCE: SOURCE_MANUAL,
+                    },
                 )
 
         return self.async_show_form(
@@ -169,6 +176,31 @@ class LogisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONF_COMPANY: "",
                 CONF_TRACKING_NUMBER: "",
                 CONF_REMARK: "",
+            },
+        )
+
+    async def async_step_discover(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """自动发现建档：discover_numbers 服务触发，数据来自 pending_discover。"""
+        pending = (self.hass.data[DOMAIN].get("pending_discover", {}) or {}).pop(
+            self.flow_id, None
+        ) or {}
+
+        company = pending.get(CONF_COMPANY)
+        number = pending.get(CONF_TRACKING_NUMBER)
+        creds = pending.get("creds", {})
+        remark = pending.get(CONF_REMARK, "")
+        source = pending.get(CONF_SOURCE, SOURCE_MANUAL)
+
+        await self.async_set_unique_id(f"{company}_{number}")
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title=remark or f"{EXPRESS_COMPANIES.get(company, company)} {number}",
+            data={
+                **creds,
+                CONF_COMPANY: company,
+                CONF_TRACKING_NUMBER: number,
+                CONF_REMARK: remark,
+                CONF_SOURCE: source,
             },
         )
 
