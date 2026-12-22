@@ -336,7 +336,7 @@
     texts = texts || [];
     var joined = texts.filter(Boolean).join("\n");
     if (!joined) return null;
-    // 1) 优先提取带具体地名的站点（如「珠江新城菜鸟驿站」「芳村花园快递柜」）
+    // 1) 优先提取带具体地名的站点（如「XX花园菜鸟驿站」「XX小区快递柜」）
     var verb = "(?:到达|送达|送至|送到|送于|投递至|投递到|放至|放在|放于|放入|存放于|存放至|存入|置于|位于|在|到)";
     var m = joined.match(new RegExp(verb + "\\s*([\\u4e00-\\u9fa5A-Za-z0-9·]{2,14}?(?:快递柜|自提柜))"));
     if (m) return { kind: "locker", label: cleanPlace(m[1]) };
