@@ -14,7 +14,10 @@ CARD_FILE = os.path.join(os.path.dirname(__file__), "lovelace", "logistics-card.
 
 
 class CardView(HomeAssistantView):
-    """Serve /api/logistics/card.js so the dashboard can load the custom card."""
+    """Serve /api/logistics/card.js so the dashboard can load the custom card.
+
+    HomeAssistantView 不定义 __init__，只能通过类属性配置，必须无参构造。
+    """
 
     url = "/api/logistics/card.js"
     name = "api:logistics:card"

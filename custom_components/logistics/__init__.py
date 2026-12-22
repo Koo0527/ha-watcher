@@ -220,7 +220,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     from .http import CardView
 
     hass.data.setdefault(DOMAIN, {})
-    hass.http.register_view(CardView(hass))
+    hass.http.register_view(CardView())
     _register_services(hass)
     _schedule_cleanup(hass)
     return True
